@@ -1,3 +1,5 @@
+import * as SecureRandom from "effect/crypto/SecureRandom";
+import { authorizationCompleteHtml } from "./authorizationComplete.ts";
 import {
   AuthProvidersManageScope,
   EnvironmentAuthenticatedPrincipal,
@@ -100,8 +102,16 @@ export const layer = HttpApiBuilder.group(
             const result = yield* service
               .callback(url.href)
               .pipe(Effect.orElseSucceed(() => ({ ok: false, returnTo: "/" })));
-            if (result.ok)
-              return HttpServerResponse.redirect(result.returnTo, { headers: callbackHeaders });
+            if (result.ok) {
+              const nonce = SecureRandom.uuidV4Unsafe();
+              return HttpServerResponse.text(authorizationCompleteHtml(nonce), {
+                contentType: "text/html",
+                headers: {
+                  ...callbackHeaders,
+                  "content-security-policy": `default-src 'none'; script-src 'nonce-${nonce}'; style-src 'nonce-${nonce}'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'`,
+                },
+              });
+            }
           }
           return HttpServerResponse.text(
             "CircuitHub sign-in could not complete. Return to the app and start sign-in again.",

@@ -1,6 +1,12 @@
 import { CircuithubQuotePanel } from "./CircuithubQuotePanel";
 import type { EnvironmentId, ScopedThreadRef } from "@t3tools/contracts";
-import { CheckIcon, ChevronDownIcon, DownloadIcon, ExternalLinkIcon } from "lucide-react";
+import {
+  CheckIcon,
+  ChevronDownIcon,
+  DownloadIcon,
+  ExternalLinkIcon,
+  ArrowUpRightIcon,
+} from "lucide-react";
 import { Fragment, useEffect, useId, useReducer, useState } from "react";
 
 import { Alert, AlertAction, AlertDescription, AlertTitle } from "~/components/ui/alert";
@@ -38,7 +44,7 @@ import {
   readOrderFiles,
   saveBlob,
 } from "./orderFiles";
-import { setOrderFile } from "./orderActions";
+import { setOrderFile, openCircuithubPane } from "./orderActions";
 import { circuitFileCandidates, pickFileToOrder } from "./projectFsMap";
 import { useProjectFiles } from "./useProjectFiles";
 import { useRunFrameController } from "./useRunFrameController";
@@ -80,6 +86,7 @@ const MANUFACTURERS = [
 ] as const;
 
 export default function OrderPanel(props: {
+  readonly mode?: "order" | "circuithub";
   readonly environmentId: EnvironmentId;
   readonly cwd: string | undefined;
   /** The thread whose panel this tab is in: its file choice is kept there, beside the Circuit tab's. */
@@ -88,13 +95,16 @@ export default function OrderPanel(props: {
   readonly workspaceMutationId: string | null;
 }) {
   const { environmentId, cwd, visible, workspaceMutationId } = props;
+  const mode = props.mode ?? "order";
   const { threadRef } = props;
-  const chosenFile = useRightPanelStore(
-    (state) =>
-      selectThreadRightPanelState(state.byThreadKey, threadRef).surfaces.find(
-        (surface) => surface.kind === "order",
-      )?.relativePath ?? null,
-  );
+  const chosenFile = useRightPanelStore((state) => {
+    const surface = selectThreadRightPanelState(state.byThreadKey, threadRef).surfaces.find(
+      (surface) => surface.kind === mode,
+    );
+    return surface?.kind === "order" || surface?.kind === "circuithub"
+      ? (surface.relativePath ?? null)
+      : null;
+  });
   const openCircuitFile = useRightPanelStore((state) =>
     circuitTabFile(selectThreadRightPanelState(state.byThreadKey, threadRef)),
   );
@@ -153,7 +163,7 @@ export default function OrderPanel(props: {
         candidates={candidates}
         current={entryFile}
         onPick={(relativePath) => {
-          setOrderFile(threadRef, relativePath);
+          setOrderFile(threadRef, relativePath, mode);
           setChoosing(false);
         }}
         onCancel={entryFile === null ? null : () => setChoosing(false)}
@@ -162,6 +172,9 @@ export default function OrderPanel(props: {
   }
   return (
     <OrderPage
+      mode={mode}
+      visible={visible}
+      onOpenCircuithub={() => openCircuithubPane(threadRef, entryFile)}
       key={viewerAttempt}
       fsMap={project.fsMap}
       lookingForBuild={built.status === "checking"}
@@ -244,6 +257,9 @@ type EstimateOutcome =
   | { readonly status: "failed"; readonly message: string };
 
 function OrderPage(props: {
+  readonly mode: "order" | "circuithub";
+  readonly visible: boolean;
+  readonly onOpenCircuithub: () => void;
   readonly fsMap: Record<string, string>;
   readonly entryFile: string;
   /** True until it is known whether there is a build to order instead of running the file. */
@@ -306,7 +322,7 @@ function OrderPage(props: {
   const run = view.completedRuns;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- asks the viewer frame, an external system, to price the circuit it has just rendered
   useEffect(() => {
-    if (!quotable) return;
+    if (!quotable || props.mode === "circuithub") return;
     let superseded = false;
     const settle = (outcome: EstimateOutcome) => {
       if (!superseded) setQuoted({ file: entryFile, run, circuitJsonText, outcome });
@@ -332,7 +348,7 @@ function OrderPage(props: {
     return () => {
       superseded = true;
     };
-  }, [quotable, entryFile, run, circuitJsonText, projectName, request]);
+  }, [quotable, entryFile, run, circuitJsonText, projectName, request, props.mode]);
   const outcome =
     quoted?.file === entryFile && quoted.run === run && quoted.circuitJsonText === circuitJsonText
       ? quoted.outcome
@@ -369,9 +385,24 @@ function OrderPage(props: {
         className="pointer-events-none invisible absolute inset-0 size-full border-0"
       />
       <div className="scrollbar-gutter-both relative min-h-0 flex-1 overflow-y-auto">
-        <div className="mx-auto flex max-w-2xl flex-col gap-4 px-5 py-6">
+        <div
+          className={cn(
+            "mx-auto flex w-full flex-col gap-6 px-5 py-6",
+            props.mode === "circuithub" ? "max-w-5xl" : "max-w-2xl",
+          )}
+        >
           <header className="flex items-center gap-3">
-            <h2 className="min-w-0 flex-1 truncate font-semibold text-lg">Order {entryFile}</h2>
+            <div className="min-w-0 flex-1">
+              <h2 className="truncate font-semibold text-xl tracking-tight">
+                {props.mode === "circuithub" ? "CircuitHub" : `Order ${entryFile}`}
+              </h2>
+              {props.mode === "circuithub" ? (
+                <p className="mt-1 text-sm text-muted-foreground">
+                  Manufacturing quotes <span aria-hidden>·</span>{" "}
+                  <span className="font-mono text-xs">{entryFile}</span>
+                </p>
+              ) : null}
+            </div>
             {props.onChangeFile === null ? null : (
               <Button size="xs" variant="outline" onClick={props.onChangeFile}>
                 Change
@@ -419,162 +450,179 @@ function OrderPage(props: {
             </Alert>
           ) : null}
 
-          <div className="flex flex-col gap-2">
-            <ul aria-label="Files" className="divide-y overflow-hidden rounded-xl border">
-              {ORDER_FILES.map((file) => {
-                const unavailable = needsMet !== null && !needsMet.has(file.needs);
-                const blocked = needsMet === null || unavailable || making !== null;
-                return (
-                  <li key={file.kind}>
-                    <Tooltip>
-                      <TooltipTrigger
-                        render={
-                          <button
-                            type="button"
-                            aria-disabled={blocked}
-                            className={ROW_CLASS_NAME}
-                            onClick={blocked ? undefined : () => void download(file)}
-                          />
-                        }
-                      >
-                        <span className="min-w-0 flex-1 truncate font-medium text-sm">
-                          {file.label}
-                        </span>
-                        {making === file.kind ? (
-                          <Spinner className="size-4" />
-                        ) : (
-                          <DownloadIcon aria-hidden className="size-4 text-muted-foreground" />
-                        )}
-                      </TooltipTrigger>
-                      <TooltipPopup side="bottom" align="start">
-                        <span className="block font-mono text-muted-foreground">
-                          {orderFileName(file, projectName)}
-                        </span>
-                        {unavailable ? WHY_UNAVAILABLE[file.needs] : file.description}
-                      </TooltipPopup>
-                    </Tooltip>
-                  </li>
+          {props.mode === "circuithub" ? (
+            <CircuithubQuotePanel
+              projectName={projectName}
+              run={run}
+              circuitJsonText={circuitJsonText}
+              visible={props.visible}
+              ready={quotable && readiness.status === "ready" && errorCount === 0}
+              files={async () => {
+                const payload = await request(
+                  { kind: "circuithub_project", projectName, circuitJsonText },
+                  FILES_TIMEOUT_MS,
                 );
-              })}
-            </ul>
-            {props.truncated ? (
-              <p className="text-muted-foreground text-xs">
-                This project is too large to read whole, so some files were left out. Check the
-                design in the Circuit tab first.
-              </p>
-            ) : null}
-          </div>
-
-          <ul aria-label="Where to order" className="divide-y overflow-hidden rounded-xl border">
-            {MANUFACTURERS.map((manufacturer) =>
-              manufacturer.name === "CircuitHub" ? (
-                <CircuithubQuotePanel
-                  key={`${entryFile}:circuithub`}
-                  projectName={projectName}
-                  run={run}
-                  circuitJsonText={circuitJsonText}
-                  ready={quotable && readiness.status === "ready" && errorCount === 0}
-                  files={async () => {
-                    const payload = await request(
-                      { kind: "circuithub_project", projectName, circuitJsonText },
-                      FILES_TIMEOUT_MS,
+                const files = readOrderFiles(payload);
+                if (!files)
+                  throw new Error("The viewer could not prepare the complete CircuitHub project.");
+                return files;
+              }}
+            />
+          ) : (
+            <>
+              <div className="flex flex-col gap-2">
+                <ul aria-label="Files" className="divide-y overflow-hidden rounded-xl border">
+                  {ORDER_FILES.map((file) => {
+                    const unavailable = needsMet !== null && !needsMet.has(file.needs);
+                    const blocked = needsMet === null || unavailable || making !== null;
+                    return (
+                      <li key={file.kind}>
+                        <Tooltip>
+                          <TooltipTrigger
+                            render={
+                              <button
+                                type="button"
+                                aria-disabled={blocked}
+                                className={ROW_CLASS_NAME}
+                                onClick={blocked ? undefined : () => void download(file)}
+                              />
+                            }
+                          >
+                            <span className="min-w-0 flex-1 truncate font-medium text-sm">
+                              {file.label}
+                            </span>
+                            {making === file.kind ? (
+                              <Spinner className="size-4" />
+                            ) : (
+                              <DownloadIcon aria-hidden className="size-4 text-muted-foreground" />
+                            )}
+                          </TooltipTrigger>
+                          <TooltipPopup side="bottom" align="start">
+                            <span className="block font-mono text-muted-foreground">
+                              {orderFileName(file, projectName)}
+                            </span>
+                            {unavailable ? WHY_UNAVAILABLE[file.needs] : file.description}
+                          </TooltipPopup>
+                        </Tooltip>
+                      </li>
                     );
-                    const files = readOrderFiles(payload);
-                    if (!files)
-                      throw new Error(
-                        "The viewer could not prepare the complete CircuitHub project.",
-                      );
-                    return files;
-                  }}
-                />
-              ) : manufacturer.priced && quotable ? (
-                <li key={manufacturer.name}>
-                  <div className="flex items-center">
-                    <Tooltip>
-                      <TooltipTrigger
-                        render={
-                          <button
-                            type="button"
-                            aria-expanded={showingPrice}
-                            aria-controls={priceDetailsId}
-                            className={cn(ROW_CLASS_NAME, "min-w-0 flex-1 pr-1")}
-                            onClick={() => setShowingPrice((showing) => !showing)}
-                          />
-                        }
+                  })}
+                </ul>
+                {props.truncated ? (
+                  <p className="text-muted-foreground text-xs">
+                    This project is too large to read whole, so some files were left out. Check the
+                    design in the Circuit tab first.
+                  </p>
+                ) : null}
+              </div>
+
+              <ul
+                aria-label="Where to order"
+                className="divide-y overflow-hidden rounded-xl border"
+              >
+                {MANUFACTURERS.map((manufacturer) =>
+                  manufacturer.name === "CircuitHub" ? (
+                    <li key={manufacturer.name}>
+                      <button
+                        type="button"
+                        className={ROW_CLASS_NAME}
+                        onClick={props.onOpenCircuithub}
                       >
-                        <span className="min-w-0 flex-1 truncate font-medium text-sm">
-                          {manufacturer.name}
-                        </span>
-                        <JlcpcbPrice outcome={outcome} />
-                        <ChevronDownIcon
-                          aria-hidden
-                          className={cn(
-                            "size-4 text-muted-foreground",
-                            showingPrice && "rotate-180",
-                          )}
-                        />
-                      </TooltipTrigger>
-                      {/* Above the row once the details are open, so it never covers them. */}
-                      <TooltipPopup side={showingPrice ? "top" : "bottom"} align="start">
-                        {manufacturer.takes}
-                      </TooltipPopup>
-                    </Tooltip>
-                    <Tooltip>
-                      <TooltipTrigger
-                        render={
-                          <a
-                            href={manufacturer.url}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            aria-label={`Open ${manufacturer.site}`}
-                            className="flex items-center self-stretch pr-3.5 pl-2.5 text-muted-foreground outline-none hover:bg-accent/50 hover:text-foreground focus-visible:bg-accent/50 focus-visible:text-foreground"
-                          />
-                        }
-                      >
-                        <ExternalLinkIcon aria-hidden className="size-4" />
-                      </TooltipTrigger>
-                      <TooltipPopup side="bottom" align="end">
-                        <span className="font-mono">{manufacturer.site}</span>
-                      </TooltipPopup>
-                    </Tooltip>
-                  </div>
-                  {showingPrice ? (
-                    <div id={priceDetailsId} className="border-t px-3.5 py-3 text-xs">
-                      <JlcpcbPriceDetails outcome={outcome} />
-                    </div>
-                  ) : null}
-                </li>
-              ) : (
-                <li
-                  key={manufacturer.name}
-                  className="relative flex items-center gap-3 pr-3.5 hover:bg-accent/50 has-[a:focus-visible]:bg-accent/50"
-                >
-                  <Tooltip>
-                    <TooltipTrigger
-                      render={
-                        // The link is stretched over its row, so the whole row opens the site.
-                        <a
-                          href={manufacturer.url}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          className="min-w-0 flex-1 truncate py-2.5 pl-3.5 font-medium text-sm outline-none after:absolute after:inset-0"
-                        />
-                      }
+                        <span className="flex-1 font-medium text-sm">CircuitHub</span>
+                        <span className="text-xs text-muted-foreground">Get assembly quotes</span>
+                        <ArrowUpRightIcon aria-hidden className="size-4 text-muted-foreground" />
+                      </button>
+                    </li>
+                  ) : manufacturer.priced && quotable ? (
+                    <li key={manufacturer.name}>
+                      <div className="flex items-center">
+                        <Tooltip>
+                          <TooltipTrigger
+                            render={
+                              <button
+                                type="button"
+                                aria-expanded={showingPrice}
+                                aria-controls={priceDetailsId}
+                                className={cn(ROW_CLASS_NAME, "min-w-0 flex-1 pr-1")}
+                                onClick={() => setShowingPrice((showing) => !showing)}
+                              />
+                            }
+                          >
+                            <span className="min-w-0 flex-1 truncate font-medium text-sm">
+                              {manufacturer.name}
+                            </span>
+                            <JlcpcbPrice outcome={outcome} />
+                            <ChevronDownIcon
+                              aria-hidden
+                              className={cn(
+                                "size-4 text-muted-foreground",
+                                showingPrice && "rotate-180",
+                              )}
+                            />
+                          </TooltipTrigger>
+                          {/* Above the row once the details are open, so it never covers them. */}
+                          <TooltipPopup side={showingPrice ? "top" : "bottom"} align="start">
+                            {manufacturer.takes}
+                          </TooltipPopup>
+                        </Tooltip>
+                        <Tooltip>
+                          <TooltipTrigger
+                            render={
+                              <a
+                                href={manufacturer.url}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                aria-label={`Open ${manufacturer.site}`}
+                                className="flex items-center self-stretch pr-3.5 pl-2.5 text-muted-foreground outline-none hover:bg-accent/50 hover:text-foreground focus-visible:bg-accent/50 focus-visible:text-foreground"
+                              />
+                            }
+                          >
+                            <ExternalLinkIcon aria-hidden className="size-4" />
+                          </TooltipTrigger>
+                          <TooltipPopup side="bottom" align="end">
+                            <span className="font-mono">{manufacturer.site}</span>
+                          </TooltipPopup>
+                        </Tooltip>
+                      </div>
+                      {showingPrice ? (
+                        <div id={priceDetailsId} className="border-t px-3.5 py-3 text-xs">
+                          <JlcpcbPriceDetails outcome={outcome} />
+                        </div>
+                      ) : null}
+                    </li>
+                  ) : (
+                    <li
+                      key={manufacturer.name}
+                      className="relative flex items-center gap-3 pr-3.5 hover:bg-accent/50 has-[a:focus-visible]:bg-accent/50"
                     >
-                      {manufacturer.name}
-                    </TooltipTrigger>
-                    <TooltipPopup side="bottom" align="start">
-                      <span className="block font-mono text-muted-foreground">
-                        {manufacturer.site}
-                      </span>
-                      {manufacturer.takes}
-                    </TooltipPopup>
-                  </Tooltip>
-                  <ExternalLinkIcon aria-hidden className="size-4 text-muted-foreground" />
-                </li>
-              ),
-            )}
-          </ul>
+                      <Tooltip>
+                        <TooltipTrigger
+                          render={
+                            // The link is stretched over its row, so the whole row opens the site.
+                            <a
+                              href={manufacturer.url}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="min-w-0 flex-1 truncate py-2.5 pl-3.5 font-medium text-sm outline-none after:absolute after:inset-0"
+                            />
+                          }
+                        >
+                          {manufacturer.name}
+                        </TooltipTrigger>
+                        <TooltipPopup side="bottom" align="start">
+                          <span className="block font-mono text-muted-foreground">
+                            {manufacturer.site}
+                          </span>
+                          {manufacturer.takes}
+                        </TooltipPopup>
+                      </Tooltip>
+                      <ExternalLinkIcon aria-hidden className="size-4 text-muted-foreground" />
+                    </li>
+                  ),
+                )}
+              </ul>
+            </>
+          )}
         </div>
       </div>
     </div>

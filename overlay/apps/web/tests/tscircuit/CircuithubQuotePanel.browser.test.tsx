@@ -53,12 +53,12 @@ it("connects automatically after browser authorization without asking for a call
     };
   });
   await using screen = await render(
-    <ul>
+    <div>
       <CircuithubQuotePanel {...props} />
-    </ul>,
+    </div>,
     { router: false },
   );
-  await screen.getByRole("button", { name: /Connect CircuitHub/ }).click();
+  await screen.getByRole("button", { name: "Sign in to CircuitHub", exact: true }).click();
   await expect
     .element(screen.getByRole("link", { name: "Authorize CircuitHub" }))
     .toHaveAttribute("href", authorizationUrl);
@@ -75,18 +75,18 @@ it("connects automatically after browser authorization without asking for a call
 it("makes the native authorization handler the primary desktop action", async () => {
   const native = vi.fn(async () => ({
     ok: true,
-    account: { ...account, loginPending: true },
+    account: { ...account, loginPending: false },
     quote: null,
     error: null,
   }));
   using _bridge = withDesktopBridge({ circuithub: native } as unknown as DesktopBridge);
   await using screen = await render(
-    <ul>
+    <div>
       <CircuithubQuotePanel {...props} />
-    </ul>,
+    </div>,
     { router: false },
   );
-  await screen.getByRole("button", { name: /Connect CircuitHub/ }).click();
+  await screen.getByRole("button", { name: "Sign in to CircuitHub", exact: true }).click();
   expect(native).toHaveBeenCalledWith({ action: "login" });
   expect(requestBrowser).not.toHaveBeenCalled();
   expect(screen.container.querySelector('a[href="https://app.circuithub.com/"]')).toBeNull();
@@ -118,7 +118,7 @@ it("selects an account workspace and submits EAR99 by default or a custom classi
         : undefined,
   }));
   await using screen = await render(
-    <ul>
+    <div>
       <CircuithubQuotePanel
         {...props}
         files={async () => ({
@@ -127,10 +127,9 @@ it("selects an account workspace and submits EAR99 by default or a custom classi
           "board.kicad_pro": "project",
         })}
       />
-    </ul>,
+    </div>,
     { router: false },
   );
-  await screen.getByRole("button", { name: /Connect CircuitHub/ }).click();
   await screen.getByRole("combobox", { name: "Workspace", exact: true }).click();
   await page.getByRole("option", { name: "Seve's team (seveibar)", exact: true }).click();
   await expect
@@ -201,12 +200,64 @@ it("asks for a new project name, supports cancel and duplicate recovery, then re
         request.action === "workspaces" ? [{ slug: "seveibar", name: "Seve's team" }] : undefined,
       quote:
         request.action === "create" && !duplicate
-          ? { projectId: 12, revisionId: 24, camReady: false, quotes: [], unresolvedParts: [] }
-          : null,
+          ? {
+              projectId: 12,
+              revisionId: 24,
+              camReady: true,
+              quotes: [
+                {
+                  id: 1,
+                  quantity: 5,
+                  currency: "USD",
+                  status: "pending",
+                  orderable: true,
+                  blockers: [],
+                  offers: [
+                    {
+                      id: 1,
+                      service: "Standard",
+                      total: "125",
+                      unitPrice: "25",
+                      ships: "Dec 12",
+                      checkoutUrl: "https://app.circuithub.com/quote/1",
+                    },
+                  ],
+                },
+              ],
+              unresolvedParts: [],
+            }
+          : request.action === "refresh"
+            ? {
+                projectId: 12,
+                revisionId: 24,
+                camReady: true,
+                quotes: [
+                  {
+                    id: 1,
+                    quantity: 5,
+                    currency: "USD",
+                    status: "complete",
+                    orderable: true,
+                    blockers: [],
+                    offers: [
+                      {
+                        id: 1,
+                        service: "Standard",
+                        total: "125",
+                        unitPrice: "25",
+                        ships: "Dec 12",
+                        checkoutUrl: "https://app.circuithub.com/quote/1",
+                      },
+                    ],
+                  },
+                ],
+                unresolvedParts: [],
+              }
+            : null,
     };
   });
   await using screen = await render(
-    <ul>
+    <div>
       <CircuithubQuotePanel
         {...props}
         files={async () => ({
@@ -215,10 +266,9 @@ it("asks for a new project name, supports cancel and duplicate recovery, then re
           "board.kicad_pro": "project",
         })}
       />
-    </ul>,
+    </div>,
     { router: false },
   );
-  await screen.getByRole("button", { name: /Connect CircuitHub/ }).click();
   await screen.getByRole("button", { name: "Get quote", exact: true }).click();
   await page.getByRole("button", { name: "Cancel", exact: true }).click();
   expect(creations).toBe(0);
@@ -249,6 +299,12 @@ it("asks for a new project name, supports cancel and duplicate recovery, then re
       projectName: "board",
     }),
   );
+  await expect.element(screen.getByRole("table")).toHaveTextContent("Standard");
+  await expect
+    .element(screen.getByRole("link", { name: "Review in CircuitHub" }))
+    .not.toBeInTheDocument();
+  await screen.getByRole("button", { name: "Refresh prices", exact: true }).click();
+  await expect.element(screen.getByRole("link", { name: "Review in CircuitHub" })).toBeVisible();
   await screen.getByRole("button", { name: "Quote new revision", exact: true }).click();
   expect(requestBrowser).toHaveBeenCalledWith(
     expect.objectContaining({ action: "create", projectId: 12 }),

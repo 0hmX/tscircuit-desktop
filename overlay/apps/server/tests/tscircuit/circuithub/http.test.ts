@@ -104,7 +104,7 @@ it.each(["unauthenticated", "read-only", "provider-manager"] as const)(
   },
 );
 
-it("completes an HTTPS OAuth callback without app credentials and redirects to the initiating board", async () => {
+it("completes an HTTPS OAuth callback without app credentials and shows a closeable confirmation without reopening the app", async () => {
   const issuer = "https://app.circuithub.com";
   using _fetch = vi.spyOn(globalThis, "fetch").mockImplementation(async (url) => {
     if (String(url).endsWith("oauth-authorization-server"))
@@ -190,8 +190,17 @@ it("completes an HTTPS OAuth callback without app credentials and redirects to t
     foreign.searchParams.set("iss", "https://evil.example");
     expect((await handler(new Request(foreign, { headers }))).status).toBe(400);
     const connected = await handler(new Request(callback, { headers }));
-    expect(connected.status).toBe(302);
-    expect(connected.headers.get("location")).toBe("https://preview.example/project/thread");
+    expect(connected.status).toBe(200);
+    expect(connected.headers.get("location")).toBeNull();
+    const confirmation = await connected.text();
+    expect(confirmation).toContain("CircuitHub connected");
+    expect(confirmation).toContain("You can close this tab");
+    expect(confirmation).toContain("window.close()");
+    expect(confirmation).not.toContain("cha_web_secret");
+    expect(confirmation).not.toContain("chr_web_secret");
+    expect(confirmation).not.toContain("web-code");
+    expect(confirmation).not.toContain("preview.example/project/thread");
+    expect(connected.headers.get("content-security-policy")).toContain("script-src 'nonce-");
     expect(connected.headers.get("cache-control")).toBe("no-store");
     expect(connected.headers.get("referrer-policy")).toBe("no-referrer");
     const status = await handler(
