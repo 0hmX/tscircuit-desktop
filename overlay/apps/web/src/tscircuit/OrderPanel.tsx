@@ -454,6 +454,7 @@ function OrderPage(props: {
 
           {props.mode === "circuithub" ? (
             <CircuithubQuotePanel
+              key={`${entryFile}:circuithub`}
               projectName={projectName}
               run={run}
               circuitJsonText={circuitJsonText}
