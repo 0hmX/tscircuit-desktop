@@ -356,21 +356,23 @@ function OrderPage(props: {
 
   const download = async (file: OrderFile) => {
     setMaking(file.kind);
-    try {
+    const prepare = async () => {
       const contents = readOrderFiles(
         await request({ kind: file.kind, projectName, circuitJsonText }, FILES_TIMEOUT_MS),
       );
       if (contents === null) throw new Error("The viewer did not return files that can be saved.");
       saveBlob(await packOrderFiles(file, contents), orderFileName(file, projectName));
+    };
+    try {
+      await prepare();
     } catch (cause) {
       toastManager.add({
         type: "error",
         title: `Couldn't make the ${file.label} file`,
         description: cause instanceof Error ? cause.message : "Try again.",
       });
-    } finally {
-      setMaking(null);
     }
+    setMaking(null);
   };
 
   return (
