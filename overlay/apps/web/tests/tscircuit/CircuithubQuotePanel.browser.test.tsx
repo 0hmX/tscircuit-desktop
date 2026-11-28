@@ -255,5 +255,5 @@ it("asks for a new project name, supports cancel and duplicate recovery, then re
   );
   await expect
     .element(page.getByRole("dialog", { name: "Name your CircuitHub project" }))
-    .not.toBeVisible();
+    .not.toBeInTheDocument();
 });
