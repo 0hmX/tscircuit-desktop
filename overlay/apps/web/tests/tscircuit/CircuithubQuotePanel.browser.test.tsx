@@ -299,7 +299,7 @@ it("asks for a new project name, supports cancel and duplicate recovery, then re
       projectName: "board",
     }),
   );
-  await expect.element(screen.getByRole("table")).toHaveTextContent("Standard");
+  await expect.element(screen.getByRole("table")).toHaveTextContent(/Standard/);
   await expect
     .element(screen.getByRole("link", { name: "Review in CircuitHub" }))
     .not.toBeInTheDocument();
