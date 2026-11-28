@@ -76,8 +76,6 @@ jobs:
             fi
           } >> "$GITHUB_STEP_SUMMARY"
 
-      - run: npm run check:app
-
       - name: CircuitHub account-linking browser tests
         if: github.event_name == 'pull_request'
         run: node scripts/run.ts --dir apps/web vp test run --project browser tests/tscircuit/CircuithubQuotePanel.browser.test.tsx
@@ -99,3 +97,5 @@ jobs:
           path: .t3code/apps/web/tests/tscircuit/__screenshots__/circuithub-ui/*.png
           if-no-files-found: error
           retention-days: 14
+
+      - run: npm run check:app
