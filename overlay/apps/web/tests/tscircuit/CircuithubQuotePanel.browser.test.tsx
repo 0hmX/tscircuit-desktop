@@ -1,3 +1,4 @@
+import "../../src/index.css";
 import { page } from "vite-plus/test/browser";
 import { expect, it, vi } from "vite-plus/test";
 import type { DesktopBridge } from "@t3tools/contracts";
