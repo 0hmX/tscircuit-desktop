@@ -96,6 +96,6 @@ jobs:
         if: github.event_name == 'pull_request'
         with:
           name: circuithub-ui-before-after
-          path: .cache/circuithub-ui/*.png
+          path: .t3code/apps/web/tests/tscircuit/__screenshots__/circuithub-ui/*.png
           if-no-files-found: error
           retention-days: 14

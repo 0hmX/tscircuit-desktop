@@ -38,10 +38,10 @@ for (const version of ["before", "after"] as const) {
     await page.getByRole("textbox", { name: "CircuitHub project name" }).fill("Motor controller v2");
     await page.getByRole("button", { name: "Create project and get quote" }).click();
     await expect.element(screen.getByRole("button", { name: "Refresh prices" })).toBeVisible();
-    await page.screenshot({ element: screen.container, path: `../../../../../.cache/circuithub-ui/${version}-wide.png` });
+    await page.screenshot({ element: screen.container, path: `__screenshots__/circuithub-ui/${version}-wide.png` });
     if (version === "after") {
       await page.viewport(420, 1100);
-      await page.screenshot({ element: screen.container, path: "../../../../../.cache/circuithub-ui/after-narrow.png" });
+      await page.screenshot({ element: screen.container, path: "__screenshots__/circuithub-ui/after-narrow.png" });
     }
   });
 }
