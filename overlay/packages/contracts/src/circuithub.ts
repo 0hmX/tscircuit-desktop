@@ -21,6 +21,7 @@ export const CircuithubRequest = Schema.Union([
     action: Schema.Literal("create"),
     workspace: Text,
     projectName: Text,
+    projectTitle: Schema.optional(Schema.String.check(Schema.isMaxLength(100))),
     exportClassification: Text,
     projectId: Schema.NullOr(Id),
     quantities: Quantities,
@@ -75,6 +76,7 @@ export const CircuithubQuoteResult = Schema.Struct({
 export type CircuithubQuoteResult = typeof CircuithubQuoteResult.Type;
 
 export const CircuithubResponse = Schema.Struct({
+  errorCode: Schema.optional(Schema.Literal("project_name_conflict")),
   workspaces: Schema.optional(Schema.Array(CircuithubWorkspace)),
   ok: Schema.Boolean,
   account: CircuithubAccount,

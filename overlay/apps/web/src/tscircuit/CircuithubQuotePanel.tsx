@@ -5,12 +5,19 @@ import type {
   CircuithubRequest,
 } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
-import * as Redacted from "effect/Redacted";
 import { ChevronDownIcon, ExternalLinkIcon } from "lucide-react";
 import { useEffect, useId, useRef, useState } from "react";
 import { Alert, AlertDescription, AlertTitle } from "~/components/ui/alert";
 import { Button } from "~/components/ui/button";
 import { Input } from "~/components/ui/input";
+import {
+  Dialog,
+  DialogContent,
+  DialogHeader,
+  DialogTitle,
+  DialogDescription,
+  DialogFooter,
+} from "~/components/ui/dialog";
 import {
   Select,
   SelectItem,
@@ -56,8 +63,9 @@ export function CircuithubQuotePanel(props: {
   const api = nativeApi ?? requestCircuithubBrowser;
   const browserMode = nativeApi === undefined;
   const [authorizationUrl, setAuthorizationUrl] = useState<string | null>(null);
-  const [callbackUrl, setCallbackUrl] = useState("");
-  const [linking, setLinking] = useState(false);
+  const [namingProject, setNamingProject] = useState(false);
+  const [projectTitle, setProjectTitle] = useState("");
+  const [nameError, setNameError] = useState<string | null>(null);
   const [expanded, setExpanded] = useState(false);
   const [account, setAccount] = useState(ACCOUNT);
   const [workspace, setWorkspace] = useState(
@@ -99,7 +107,6 @@ export function CircuithubQuotePanel(props: {
         const response = await api({ action: "status" });
         if (!disposed) {
           setAccount(response.account);
-          if (!response.account.loginPending) setCallbackUrl("");
           setAuthorizationUrl(
             "authorizationUrl" in response && typeof response.authorizationUrl === "string"
               ? response.authorizationUrl
@@ -169,13 +176,19 @@ export function CircuithubQuotePanel(props: {
         ? response.authorizationUrl
         : null,
     );
-    if (!response.ok)
+    if (!response.ok) {
+      if (response.errorCode === "project_name_conflict") {
+        setNameError(
+          "A project with this name already exists in this workspace. Choose another name.",
+        );
+        setNamingProject(true);
+      }
       throw new Error(response.error ?? "CircuitHub could not complete this request.");
+    }
     return response;
   };
   const accountAction = async (action: "login" | "logout" | "cancel") => {
     setError(null);
-    setCallbackUrl("");
     if (action === "cancel" || action === "logout") quoteAttempt.current += 1;
     try {
       await invoke({ action });
@@ -188,24 +201,6 @@ export function CircuithubQuotePanel(props: {
     } catch (error) {
       setError(error instanceof Error ? error.message : "CircuitHub sign-in failed.");
     }
-  };
-  const completeAccount = async () => {
-    setLinking(true);
-    setError(null);
-    const pastedCallback = callbackUrl;
-    setCallbackUrl("");
-    try {
-      const response = await requestCircuithubBrowser({
-        action: "complete_login",
-        callbackUrl: Redacted.make(pastedCallback),
-      });
-      setAccount(response.account);
-      setAuthorizationUrl(response.authorizationUrl);
-      if (!response.ok) setError(response.error ?? "CircuitHub sign-in did not complete.");
-    } catch {
-      setError("Could not finish CircuitHub sign-in. Try the authorization link again.");
-    }
-    setLinking(false);
   };
   const getQuote = async (refresh: boolean) => {
     const attempt = ++quoteAttempt.current;
@@ -240,6 +235,7 @@ export function CircuithubQuotePanel(props: {
           action: "create",
           workspace: workspace.trim(),
           projectName: props.projectName,
+          projectTitle: projectTitle.trim(),
           exportClassification: classification.trim(),
           projectId: existingProject,
           quantities: counts,
@@ -268,6 +264,55 @@ export function CircuithubQuotePanel(props: {
 
   return (
     <li>
+      <Dialog open={namingProject} onOpenChange={setNamingProject}>
+        <DialogContent>
+          <form
+            onSubmit={(event) => {
+              event.preventDefault();
+              if (!projectTitle.trim()) return;
+              setNamingProject(false);
+              setNameError(null);
+              void getQuote(false);
+            }}
+          >
+            <DialogHeader>
+              <DialogTitle>Name your CircuitHub project</DialogTitle>
+              <DialogDescription>
+                Choose a name that is unique in this CircuitHub workspace.
+              </DialogDescription>
+            </DialogHeader>
+            <div className="flex flex-col gap-2 px-6 py-3">
+              <label htmlFor={`${id}-project-title`}>CircuitHub project name</label>
+              <Input
+                id={`${id}-project-title`}
+                value={projectTitle}
+                maxLength={100}
+                placeholder="For example, Motor controller v2"
+                autoFocus
+                aria-invalid={nameError !== null}
+                aria-describedby={nameError ? `${id}-name-error` : undefined}
+                onChange={(event) => {
+                  setProjectTitle(event.target.value);
+                  setNameError(null);
+                }}
+              />
+              {nameError ? (
+                <p id={`${id}-name-error`} role="alert" className="text-sm text-destructive">
+                  {nameError}
+                </p>
+              ) : null}
+            </div>
+            <DialogFooter>
+              <Button type="button" variant="outline" onClick={() => setNamingProject(false)}>
+                Cancel
+              </Button>
+              <Button type="submit" disabled={!projectTitle.trim() || busy || !props.ready}>
+                Create project and get quote
+              </Button>
+            </DialogFooter>
+          </form>
+        </DialogContent>
+      </Dialog>
       <div className="flex items-center">
         <Button
           variant="ghost"
@@ -335,31 +380,9 @@ export function CircuithubQuotePanel(props: {
                   Authorize CircuitHub
                 </a>
                 <p className="text-muted-foreground text-xs">
-                  Complete authorization in that tab. It will redirect to localhost, which may show
-                  a connection error because this workspace runs in the cloud. Copy the full URL
-                  from the browser address bar and paste it below to finish linking.
+                  Approve access in that tab. CircuitHub will return to the app and connect
+                  automatically.
                 </p>
-                <form
-                  onSubmit={(event) => {
-                    event.preventDefault();
-                    void completeAccount();
-                  }}
-                  className="flex flex-col gap-2"
-                >
-                  <label htmlFor={`${id}-callback`}>Callback URL from the authorization tab</label>
-                  <Input
-                    id={`${id}-callback`}
-                    type="password"
-                    autoComplete="off"
-                    spellCheck={false}
-                    value={callbackUrl}
-                    onChange={(event) => setCallbackUrl(event.target.value)}
-                    disabled={linking}
-                  />
-                  <Button type="submit" size="sm" disabled={linking || !callbackUrl.trim()}>
-                    {linking ? "Linking account" : "Finish linking CircuitHub"}
-                  </Button>
-                </form>
               </div>
             ) : null}
             {account.connected ? (
@@ -519,7 +542,12 @@ export function CircuithubQuotePanel(props: {
                       readOnly ||
                       (!projectId.trim() && !classification.trim())
                     }
-                    onClick={() => void getQuote(false)}
+                    onClick={() => {
+                      if (!projectId.trim()) {
+                        setNameError(null);
+                        setNamingProject(true);
+                      } else void getQuote(false);
+                    }}
                   >
                     {projectId ? "Quote new revision" : "Get quote"}
                   </Button>

@@ -4,6 +4,7 @@ import * as Etag from "effect/http/Etag";
 import { expect, it, vi } from "vite-plus/test";
 import {
   AuthSessionId,
+  CircuithubBrowserResponse,
   AuthProvidersManageScope,
   EnvironmentAuthenticatedAuth,
   EnvironmentAuthenticatedPrincipal,
@@ -16,10 +17,12 @@ import * as Schema from "effect/Schema";
 import * as HttpApi from "effect/http-api/HttpApi";
 import * as HttpApiBuilder from "effect/http-api/HttpApiBuilder";
 import * as HttpRouter from "effect/http/HttpRouter";
+import { HttpServerRequest } from "effect/http";
 import * as CircuithubBrowser from "../../../src/tscircuit/circuithub/CircuithubBrowser.ts";
 import { layer } from "../../../src/tscircuit/circuithub/http.ts";
 
 const id = Schema.decodeSync(AuthSessionId)("browser-test");
+const decodeResponse = Schema.decodeUnknownSync(CircuithubBrowserResponse);
 it.each(["unauthenticated", "read-only", "provider-manager"] as const)(
   "authorizes CircuitHub requests for %s",
   async (role) => {
@@ -62,7 +65,12 @@ it.each(["unauthenticated", "read-only", "provider-manager"] as const)(
     ).pipe(
       Layer.provide(layer),
       Layer.provide(auth),
-      Layer.provide(Layer.succeed(CircuithubBrowser.CircuithubBrowser, { request })),
+      Layer.provide(
+        Layer.succeed(CircuithubBrowser.CircuithubBrowser, {
+          request,
+          callback: () => Effect.succeed({ ok: false, returnTo: "/" }),
+        }),
+      ),
       Layer.provide(NodeHttpPlatform.layer),
       Layer.provide(NodeServices.layer),
       Layer.provide(Etag.layerWeak),
@@ -72,7 +80,7 @@ it.each(["unauthenticated", "read-only", "provider-manager"] as const)(
       const response = await handler(
         new Request("https://preview.example/api/circuithub", {
           method: "POST",
-          headers: { "content-type": "application/json" },
+          headers: { "content-type": "application/json", host: "preview.example" },
           body: JSON.stringify({ action: "login" }),
         }),
       );
@@ -80,7 +88,14 @@ it.each(["unauthenticated", "read-only", "provider-manager"] as const)(
         role === "provider-manager" ? 200 : role === "unauthenticated" ? 401 : 403,
       );
       if (role === "provider-manager") {
-        expect(request).toHaveBeenCalledWith(id, { action: "login" });
+        expect(request).toHaveBeenCalledWith(
+          id,
+          { action: "login" },
+          {
+            callbackUri: "https://preview.example/api/circuithub/callback",
+            returnTo: "https://preview.example/",
+          },
+        );
         expect(response.headers.get("cache-control")).toBe("no-store");
       } else expect(request).not.toHaveBeenCalled();
     } finally {
@@ -88,3 +103,114 @@ it.each(["unauthenticated", "read-only", "provider-manager"] as const)(
     }
   },
 );
+
+it("completes an HTTPS OAuth callback without app credentials and redirects to the initiating board", async () => {
+  const issuer = "https://app.circuithub.com";
+  using _fetch = vi.spyOn(globalThis, "fetch").mockImplementation(async (url) => {
+    if (String(url).endsWith("oauth-authorization-server"))
+      return Response.json({
+        issuer,
+        authorization_endpoint: `${issuer}/oauth/authorize`,
+        registration_endpoint: `${issuer}/oauth/register`,
+        token_endpoint: `${issuer}/oauth/token`,
+        revocation_endpoint: `${issuer}/oauth/revoke`,
+      });
+    if (String(url).endsWith("/register")) return Response.json({ client_id: "web-client" });
+    if (String(url).endsWith("/token"))
+      return Response.json({
+        access_token: "cha_web_secret",
+        refresh_token: "chr_web_secret",
+        expires_in: 3600,
+        scope: "read design issues",
+      });
+    throw new Error("Unexpected OAuth call");
+  });
+  const auth = Layer.succeed(EnvironmentAuthenticatedAuth, (effect) =>
+    Effect.gen(function* () {
+      const request = yield* HttpServerRequest.HttpServerRequest;
+      if (request.headers.authorization !== "Bearer manager")
+        return yield* new EnvironmentAuthInvalidError({
+          code: "auth_invalid",
+          reason: "missing_credential",
+          traceId: "test",
+        });
+      return yield* effect.pipe(
+        Effect.provideService(EnvironmentAuthenticatedPrincipal, {
+          sessionId: id,
+          subject: "test",
+          method: "browser-session-cookie",
+          scopes: new Set([AuthProvidersManageScope]),
+        }),
+      );
+    }),
+  );
+  const routes = HttpApiBuilder.layer(
+    HttpApi.make("environment").add(EnvironmentCircuithubHttpApi),
+  ).pipe(
+    Layer.provide(layer),
+    Layer.provide(auth),
+    Layer.provide(CircuithubBrowser.layer),
+    Layer.provide(NodeHttpPlatform.layer),
+    Layer.provide(NodeServices.layer),
+    Layer.provide(Etag.layerWeak),
+  );
+  const { handler, dispose } = HttpRouter.toWebHandler(routes, { disableLogger: true });
+  const headers = {
+    host: "internal.example",
+    "x-forwarded-host": "preview.example",
+    "x-forwarded-proto": "https",
+  };
+  try {
+    const login = await handler(
+      new Request("http://internal.example/api/circuithub", {
+        method: "POST",
+        headers: {
+          ...headers,
+          "content-type": "application/json",
+          authorization: "Bearer manager",
+          referer: "https://preview.example/project/thread",
+        },
+        body: JSON.stringify({ action: "login" }),
+      }),
+    );
+    const pending = decodeResponse(await login.json());
+    expect(login.status).toBe(200);
+    const authorize = new URL(pending.authorizationUrl!);
+    expect(authorize.searchParams.get("redirect_uri")).toBe(
+      "https://preview.example/api/circuithub/callback",
+    );
+    const callback = new URL(authorize.searchParams.get("redirect_uri")!);
+    callback.searchParams.set("state", authorize.searchParams.get("state")!);
+    callback.searchParams.set("code", "web-code");
+    callback.searchParams.set("iss", issuer);
+    const wrong = new URL(callback);
+    wrong.searchParams.set("state", "unknown-state");
+    expect((await handler(new Request(wrong, { headers }))).status).toBe(400);
+    const foreign = new URL(callback);
+    foreign.searchParams.set("iss", "https://evil.example");
+    expect((await handler(new Request(foreign, { headers }))).status).toBe(400);
+    const connected = await handler(new Request(callback, { headers }));
+    expect(connected.status).toBe(302);
+    expect(connected.headers.get("location")).toBe("https://preview.example/project/thread");
+    expect(connected.headers.get("cache-control")).toBe("no-store");
+    expect(connected.headers.get("referrer-policy")).toBe("no-referrer");
+    const status = await handler(
+      new Request("http://internal.example/api/circuithub", {
+        method: "POST",
+        headers: {
+          ...headers,
+          "content-type": "application/json",
+          authorization: "Bearer manager",
+        },
+        body: JSON.stringify({ action: "status" }),
+      }),
+    );
+    const response = decodeResponse(await status.json());
+    expect(response.account.connected).toBe(true);
+    expect(JSON.stringify(response)).not.toContain("cha_web_secret");
+    expect(JSON.stringify(response)).not.toContain("chr_web_secret");
+    expect((await handler(new Request(callback, { headers }))).status).toBe(400);
+  } finally {
+    await dispose();
+  }
+});

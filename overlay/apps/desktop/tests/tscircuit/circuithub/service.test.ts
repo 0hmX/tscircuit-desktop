@@ -38,6 +38,7 @@ function setup(
     initialToken?: string | null;
     importFailed?: boolean;
     provisional?: boolean;
+    duplicateName?: boolean;
   } = {},
 ) {
   const calls: { url: string; method: string; headers: Headers; body: unknown }[] = [];
@@ -71,6 +72,16 @@ function setup(
           headers: [["x-upload-test", "yes"]],
         })),
       });
+    if (endpoint === "/v1/projects" && options.duplicateName)
+      return Response.json(
+        {
+          error: {
+            code: "CREATION_FAILED",
+            message: "A project with this name already exists in the workspace",
+          },
+        },
+        { status: 400 },
+      );
     if (endpoint === "/v1/projects" || endpoint.endsWith("/revisions"))
       return json({ projectId: 12, revisionId: 24 });
     if (endpoint.endsWith("/status"))
@@ -365,6 +376,33 @@ it("allows reading workspaces but blocks quoting with a read-only grant before u
     expect(quote.error).toContain("Engineering");
     expect(quote.account.connected).toBe(true);
     expect(calls).toHaveLength(count);
+  } finally {
+    service.close();
+  }
+});
+
+it("uses the chosen CircuitHub project title without renaming KiCad export files", async () => {
+  const { service, calls } = setup();
+  try {
+    expect((await service.request({ ...input(), projectTitle: "Motor controller v2" })).ok).toBe(
+      true,
+    );
+    const created = calls.find((call) => call.url.endsWith("/v1/projects"));
+    expect(JSON.parse(String(created?.body))).toMatchObject({
+      name: "Motor controller v2",
+      files: expect.arrayContaining([expect.objectContaining({ filename: "board.kicad_pcb" })]),
+    });
+  } finally {
+    service.close();
+  }
+});
+
+it("identifies a duplicate project title so the UI can ask for another name", async () => {
+  const { service } = setup({ duplicateName: true });
+  try {
+    const result = await service.request(input());
+    expect(result.ok).toBe(false);
+    expect(result.errorCode).toBe("project_name_conflict");
   } finally {
     service.close();
   }

@@ -11,7 +11,23 @@ import {
   type Credentials,
 } from "./oauth.ts";
 
-export async function startLogin(fetchFn = globalThis.fetch) {
+export async function startLogin(fetchFn = globalThis.fetch, callbackUri?: string) {
+  if (callbackUri) {
+    const uri = new URL(callbackUri);
+    const loopback = ["localhost", "127.0.0.1", "[::1]"].includes(uri.hostname);
+    if (
+      (uri.protocol !== "https:" && !(uri.protocol === "http:" && loopback)) ||
+      uri.username ||
+      uri.password ||
+      uri.search ||
+      uri.hash
+    )
+      throw new Error("Automatic CircuitHub sign-in requires HTTPS or a localhost address.");
+    if (uri.host.length > 60)
+      throw new Error(
+        "CircuitHub requires a sign-in hostname no longer than 60 characters. Open the deployment's direct preview URL.",
+      );
+  }
   const discovery = await fetchFn(`${ISSUER}/.well-known/oauth-authorization-server`, {
     redirect: "error",
     signal: AbortSignal.timeout(10_000),
@@ -36,7 +52,7 @@ export async function startLogin(fetchFn = globalThis.fetch) {
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({
       client_name: "tscircuit desktop",
-      redirect_uris: ["http://127.0.0.1/callback"],
+      redirect_uris: [callbackUri ?? "http://127.0.0.1/callback"],
       grant_types: ["authorization_code", "refresh_token"],
       response_types: ["code"],
       token_endpoint_auth_method: "none",
@@ -53,7 +69,7 @@ export async function startLogin(fetchFn = globalThis.fetch) {
   let resolveAnswer!: (answer: URLSearchParams) => void;
   let rejectAnswer!: (error: Error) => void;
   let finished = false;
-  let redirect = "";
+  let redirect = callbackUri ?? "";
   const answered = new Promise<URLSearchParams>((resolve, reject) => {
     resolveAnswer = resolve;
     rejectAnswer = reject;
@@ -84,41 +100,45 @@ export async function startLogin(fetchFn = globalThis.fetch) {
       return false;
     }
   };
-  const server = NodeHttp.createServer((req, res) => {
-    let url: URL;
-    try {
-      url = new URL(req.url ?? "/", redirect);
-    } catch {
-      res.writeHead(400).end();
-      return;
-    }
-    if (req.method !== "GET" || url.pathname !== "/callback" || finished) {
-      res.writeHead(404).end();
-      return;
-    }
-    const valid = acceptCallback(url.href);
-    res.writeHead(valid ? 200 : 400, {
-      "Content-Type": "text/plain; charset=utf-8",
-      "Cache-Control": "no-store",
-      "Referrer-Policy": "no-referrer",
-      "Content-Security-Policy": "default-src 'none'",
+  let server: NodeHttp.Server | undefined;
+  if (!callbackUri) {
+    server = NodeHttp.createServer((req, res) => {
+      let url: URL;
+      try {
+        url = new URL(req.url ?? "/", redirect);
+      } catch {
+        res.writeHead(400).end();
+        return;
+      }
+      if (req.method !== "GET" || url.pathname !== "/callback" || finished) {
+        res.writeHead(404).end();
+        return;
+      }
+      const valid = acceptCallback(url.href);
+      res.writeHead(valid ? 200 : 400, {
+        "Content-Type": "text/plain; charset=utf-8",
+        "Cache-Control": "no-store",
+        "Referrer-Policy": "no-referrer",
+        "Content-Security-Policy": "default-src 'none'",
+      });
+      res.end(
+        valid
+          ? "Return to tscircuit desktop to finish signing in. You can close this tab."
+          : "CircuitHub sign-in failed. Return to tscircuit desktop and try again.",
+      );
     });
-    res.end(
-      valid
-        ? "Return to tscircuit desktop to finish signing in. You can close this tab."
-        : "CircuitHub sign-in failed. Return to tscircuit desktop and try again.",
-    );
-  });
-  await new Promise<void>((resolve, reject) => {
-    server.once("error", reject);
-    server.listen(0, "127.0.0.1", resolve);
-  });
-  const address = server.address();
-  if (!address || typeof address === "string") {
-    server.close();
-    throw new Error("Could not start CircuitHub sign-in.");
+    const listener = server;
+    await new Promise<void>((resolve, reject) => {
+      listener.once("error", reject);
+      listener.listen(0, "127.0.0.1", resolve);
+    });
+    const address = listener.address();
+    if (!address || typeof address === "string") {
+      server.close();
+      throw new Error("Could not start CircuitHub sign-in.");
+    }
+    redirect = `http://127.0.0.1:${address.port}/callback`;
   }
-  redirect = `http://127.0.0.1:${address.port}/callback`;
   const authorize = new URL(authorizationEndpoint);
   authorize.search = new URLSearchParams({
     response_type: "code",
@@ -139,8 +159,8 @@ export async function startLogin(fetchFn = globalThis.fetch) {
   function close() {
     clearTimeout(timer);
     controller.abort();
-    server.close();
-    server.closeAllConnections();
+    server?.close();
+    server?.closeAllConnections();
     if (!finished) {
       finished = true;
       rejectAnswer(new Error("CircuitHub sign-in cancelled."));

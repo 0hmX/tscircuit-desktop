@@ -1,6 +1,5 @@
 import { page } from "vite-plus/test/browser";
 import { expect, it, vi } from "vite-plus/test";
-import * as Redacted from "effect/Redacted";
 import type { DesktopBridge } from "@t3tools/contracts";
 import { render } from "../../test/render";
 import { CircuithubQuotePanel } from "../../src/tscircuit/CircuithubQuotePanel";
@@ -36,27 +35,20 @@ function withDesktopBridge(value: DesktopBridge | undefined) {
   };
 }
 
-it("opens the actual authorization link and completes the pasted callback in a web preview", async () => {
+it("connects automatically after browser authorization without asking for a callback URL", async () => {
   using _bridge = withDesktopBridge(undefined);
   const authorizationUrl =
-    "https://app.circuithub.com/oauth/authorize?redirect_uri=http://127.0.0.1:12345/callback&state=nonce";
+    "https://app.circuithub.com/oauth/authorize?redirect_uri=https://preview.example/api/circuithub/callback&state=nonce";
   let connected = false;
   let loginPending = false;
   requestBrowser.mockImplementation(async (request) => {
     if (request.action === "login") loginPending = true;
-    if (request.action === "complete_login") {
-      expect(Redacted.value(request.callbackUrl)).toBe(
-        "http://127.0.0.1:12345/callback?code=fake-code&state=nonce&iss=https%3A%2F%2Fapp.circuithub.com",
-      );
-      connected = true;
-      loginPending = false;
-    }
     return {
       ok: true,
-      account: { ...account, connected, loginPending },
+      account: { ...account, connected, loginPending: loginPending && !connected },
       quote: null,
       error: null,
-      authorizationUrl: loginPending ? authorizationUrl : null,
+      authorizationUrl: connected ? null : authorizationUrl,
     };
   });
   await using screen = await render(
@@ -65,21 +57,18 @@ it("opens the actual authorization link and completes the pasted callback in a w
     </ul>,
     { router: false },
   );
-  expect(screen.container.querySelector('a[href="https://app.circuithub.com/"]')).toBeNull();
   await screen.getByRole("button", { name: /Connect CircuitHub/ }).click();
   await expect
     .element(screen.getByRole("link", { name: "Authorize CircuitHub" }))
     .toHaveAttribute("href", authorizationUrl);
-  await screen
-    .getByLabelText("Callback URL from the authorization tab")
-    .fill(
-      "http://127.0.0.1:12345/callback?code=fake-code&state=nonce&iss=https%3A%2F%2Fapp.circuithub.com",
-    );
-  await screen.getByRole("button", { name: "Finish linking CircuitHub" }).click();
+  expect(screen.container.querySelector('input[type="password"]')).toBeNull();
+  connected = true;
   await expect
     .element(screen.getByRole("button", { name: "Disconnect", exact: true }))
     .toBeVisible();
-  expect(screen.container.querySelector('input[type="password"]')).toBeNull();
+  expect(requestBrowser.mock.calls.some(([request]) => request.action === "complete_login")).toBe(
+    false,
+  );
 });
 
 it("makes the native authorization handler the primary desktop action", async () => {
@@ -147,6 +136,10 @@ it("selects an account workspace and submits EAR99 by default or a custom classi
     .element(screen.getByRole("combobox", { name: "Export classification", exact: true }))
     .toHaveTextContent("EAR99");
   await screen.getByRole("button", { name: "Get quote", exact: true }).click();
+  await page
+    .getByRole("textbox", { name: "CircuitHub project name", exact: true })
+    .fill("Voltage divider v2");
+  await page.getByRole("button", { name: "Create project and get quote", exact: true }).click();
   expect(requestBrowser).toHaveBeenCalledWith(
     expect.objectContaining({
       action: "create",
@@ -164,6 +157,10 @@ it("selects an account workspace and submits EAR99 by default or a custom classi
   await screen.getByRole("combobox", { name: "Export classification", exact: true }).click();
   await page.getByRole("option", { name: "Not export controlled", exact: true }).click();
   await screen.getByRole("button", { name: "Get quote", exact: true }).click();
+  await page
+    .getByRole("textbox", { name: "CircuitHub project name", exact: true })
+    .fill("Voltage divider v2");
+  await page.getByRole("button", { name: "Create project and get quote", exact: true }).click();
   expect(requestBrowser).toHaveBeenCalledWith(
     expect.objectContaining({
       action: "create",
@@ -175,6 +172,10 @@ it("selects an account workspace and submits EAR99 by default or a custom classi
   await page.getByRole("option", { name: "Other classification (ECCN)", exact: true }).click();
   await screen.getByLabelText("Custom export classification", { exact: true }).fill("3A001");
   await screen.getByRole("button", { name: "Get quote", exact: true }).click();
+  await page
+    .getByRole("textbox", { name: "CircuitHub project name", exact: true })
+    .fill("Voltage divider v2");
+  await page.getByRole("button", { name: "Create project and get quote", exact: true }).click();
   expect(requestBrowser).toHaveBeenCalledWith(
     expect.objectContaining({
       action: "create",
@@ -182,4 +183,76 @@ it("selects an account workspace and submits EAR99 by default or a custom classi
       exportClassification: "3A001",
     }),
   );
+});
+
+it("asks for a new project name, supports cancel and duplicate recovery, then reuses the project for revisions", async () => {
+  using _bridge = withDesktopBridge(undefined);
+  let creations = 0;
+  const connectedAccount = { ...account, connected: true, scope: "read design issues" };
+  requestBrowser.mockImplementation(async (request) => {
+    const duplicate = request.action === "create" && ++creations === 1;
+    return {
+      ok: !duplicate,
+      account: connectedAccount,
+      error: duplicate ? "A project with this name already exists" : null,
+      errorCode: duplicate ? "project_name_conflict" : undefined,
+      workspaces:
+        request.action === "workspaces" ? [{ slug: "seveibar", name: "Seve's team" }] : undefined,
+      quote:
+        request.action === "create" && !duplicate
+          ? { projectId: 12, revisionId: 24, camReady: false, quotes: [], unresolvedParts: [] }
+          : null,
+    };
+  });
+  await using screen = await render(
+    <ul>
+      <CircuithubQuotePanel
+        {...props}
+        files={async () => ({
+          "board.kicad_pcb": "pcb",
+          "board.kicad_sch": "schematic",
+          "board.kicad_pro": "project",
+        })}
+      />
+    </ul>,
+    { router: false },
+  );
+  await screen.getByRole("button", { name: /Connect CircuitHub/ }).click();
+  await screen.getByRole("button", { name: "Get quote", exact: true }).click();
+  await page.getByRole("button", { name: "Cancel", exact: true }).click();
+  expect(creations).toBe(0);
+  await screen.getByRole("button", { name: "Get quote", exact: true }).click();
+  await page
+    .getByRole("textbox", { name: "CircuitHub project name", exact: true })
+    .fill("Motor controller");
+  await page.getByRole("button", { name: "Create project and get quote", exact: true }).click();
+  await expect
+    .element(page.getByRole("dialog", { name: "Name your CircuitHub project" }))
+    .toBeVisible();
+  await expect
+    .element(
+      page.getByText(
+        "A project with this name already exists in this workspace. Choose another name.",
+        { exact: true },
+      ),
+    )
+    .toBeVisible();
+  await page
+    .getByRole("textbox", { name: "CircuitHub project name", exact: true })
+    .fill("Motor controller v2");
+  await page.getByRole("button", { name: "Create project and get quote", exact: true }).click();
+  expect(requestBrowser).toHaveBeenCalledWith(
+    expect.objectContaining({
+      action: "create",
+      projectTitle: "Motor controller v2",
+      projectName: "board",
+    }),
+  );
+  await screen.getByRole("button", { name: "Quote new revision", exact: true }).click();
+  expect(requestBrowser).toHaveBeenCalledWith(
+    expect.objectContaining({ action: "create", projectId: 12 }),
+  );
+  await expect
+    .element(page.getByRole("dialog", { name: "Name your CircuitHub project" }))
+    .not.toBeVisible();
 });

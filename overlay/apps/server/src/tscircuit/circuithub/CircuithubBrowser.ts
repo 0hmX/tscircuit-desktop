@@ -14,50 +14,63 @@ export class CircuithubBrowserError extends Schema.TaggedError<CircuithubBrowser
   "CircuithubBrowserError",
   { cause: Schema.Defect() },
 ) {}
-
+interface LoginContext {
+  readonly callbackUri: string;
+  readonly returnTo: string;
+}
 export class CircuithubBrowser extends Context.Service<
   CircuithubBrowser,
   {
     readonly request: (
       sessionId: AuthSessionId,
       request: CircuithubBrowserRequest,
+      context?: LoginContext,
     ) => Effect.Effect<CircuithubBrowserResponse, CircuithubBrowserError>;
+    readonly callback: (
+      url: string,
+    ) => Effect.Effect<{ ok: boolean; returnTo: string }, CircuithubBrowserError>;
   }
 >()("t3/tscircuit/circuithub/CircuithubBrowser") {}
 
 const make = Effect.gen(function* () {
-  // Each authenticated browser session owns its account, callback and active upload.
-  // Hosted review workspaces are additionally isolated in one sandbox per browser.
-  const sessions = new Map<AuthSessionId, ReturnType<typeof createCircuithubService>>();
+  const sessions = new Map<
+    AuthSessionId,
+    { service: ReturnType<typeof createCircuithubService>; returnTo: string }
+  >();
   yield* Effect.addFinalizer(() =>
     Effect.sync(() => {
-      for (const session of sessions.values()) session.close();
+      for (const entry of sessions.values()) entry.service.close();
       sessions.clear();
     }),
   );
   const request = Effect.fn("CircuithubBrowser.request")(
-    (sessionId: AuthSessionId, input: CircuithubBrowserRequest) =>
+    (sessionId: AuthSessionId, input: CircuithubBrowserRequest, context?: LoginContext) =>
       Effect.tryPromise({
         try: async () => {
-          let session = sessions.get(sessionId);
-          if (!session) {
-            session = createCircuithubService({
-              readSession: async () => null,
-              writeSession: async () => false,
-              clearSession: async () => {},
-              // The HTTP response provides an authorization link; the server never opens a browser.
-              openBrowser: async () => true,
-            });
-            sessions.set(sessionId, session);
+          let entry = sessions.get(sessionId);
+          if (!entry) {
+            entry = {
+              returnTo: "/",
+              service: createCircuithubService({
+                readSession: async () => null,
+                writeSession: async () => false,
+                clearSession: async () => {},
+                openBrowser: async () => true,
+              }),
+            };
+            sessions.set(sessionId, entry);
           }
-          const response = await session.request(
+          const response = await entry.service.request(
             input.action === "complete_login"
               ? { action: "complete_login", callbackUrl: Redacted.value(input.callbackUrl) }
               : input,
+            input.action === "login" ? context?.callbackUri : undefined,
           );
-          const authorizationUrl = session.authorizationUrl;
+          if (input.action === "login" && context && response.account.loginPending)
+            entry.returnTo = context.returnTo;
+          const authorizationUrl = entry.service.authorizationUrl;
           if (input.action === "logout" && response.ok) {
-            session.close();
+            entry.service.close();
             sessions.delete(sessionId);
           }
           return { ...response, authorizationUrl };
@@ -65,7 +78,33 @@ const make = Effect.gen(function* () {
         catch: (cause) => new CircuithubBrowserError({ cause }),
       }),
   );
-  return CircuithubBrowser.of({ request });
+  // The callback is public; its one-use state locates the initiating account and PKCE verifies the code.
+  const callback = Effect.fn("CircuithubBrowser.callback")((value: string) =>
+    Effect.tryPromise({
+      try: async () => {
+        let state: string | null;
+        try {
+          state = new URL(value).searchParams.get("state");
+        } catch {
+          return { ok: false, returnTo: "/" };
+        }
+        if (!state) return { ok: false, returnTo: "/" };
+        for (const entry of sessions.values()) {
+          const authorizationUrl = entry.service.authorizationUrl;
+          if (!authorizationUrl || new URL(authorizationUrl).searchParams.get("state") !== state)
+            continue;
+          const response = await entry.service.request({
+            action: "complete_login",
+            callbackUrl: value,
+          });
+          return { ok: response.ok && response.account.connected, returnTo: entry.returnTo };
+        }
+        return { ok: false, returnTo: "/" };
+      },
+      catch: () =>
+        new CircuithubBrowserError({ cause: new Error("Could not complete CircuitHub sign-in.") }),
+    }),
+  );
+  return CircuithubBrowser.of({ request, callback });
 });
-
 export const layer = Layer.effect(CircuithubBrowser, make);

@@ -128,3 +128,22 @@ it.each(["issuer", "token_endpoint"])(
     expect(requests).toBe(1);
   },
 );
+
+it("registers and receives an HTTPS callback for a hosted browser instead of opening a remote loopback listener", async () => {
+  const { calls, fetchFn } = provider();
+  const redirect = "https://preview.example/api/circuithub/callback";
+  const session = await startLogin(fetchFn, redirect);
+  try {
+    const auth = new URL(session.url);
+    expect(JSON.parse(String(calls[1]!.init?.body)).redirect_uris).toEqual([redirect]);
+    expect(auth.searchParams.get("redirect_uri")).toBe(redirect);
+    const callback = new URL(redirect);
+    callback.searchParams.set("code", "web-code");
+    callback.searchParams.set("state", auth.searchParams.get("state")!);
+    callback.searchParams.set("iss", issuer);
+    expect(session.acceptCallback(callback.href)).toBe(true);
+    expect((await session.credentials).accessToken).toBe("cha_access");
+  } finally {
+    session.close();
+  }
+});

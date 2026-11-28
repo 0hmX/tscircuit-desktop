@@ -203,3 +203,10 @@ export function checkoutUrl(value: string | undefined): string | null {
     return null;
   }
 }
+
+const isCircuitHubHttpError = Schema.is(CircuitHubHttpError);
+export const isProjectNameConflict = (error: unknown): boolean =>
+  isCircuitHubHttpError(error) &&
+  (error.status === 400 || error.status === 409) &&
+  error.operation === "POST /projects" &&
+  /project.*nam.*(?:already exists|already taken|is taken)/i.test(error.detail ?? "");

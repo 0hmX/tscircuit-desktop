@@ -1,0 +1,21 @@
+/** A complete same-origin URL also keeps paths beginning with // from becoming redirects to another host. */
+export function reviewNavigationUrl(origin: string, path: string) {
+  try {
+    const target = new URL(path, origin)
+    if (target.origin === origin) {
+      target.hash = ""
+      return target.href
+    }
+  } catch {}
+  return `${origin}/`
+}
+
+/** CircuitHub limits an OAuth redirect's host and port to 60 characters. */
+export function canonicalPreviewRedirect(origin: string, path: string, allowedOrigins: readonly string[]) {
+  if (new URL(origin).host.length <= 60) return null
+  const canonical = allowedOrigins.find((candidate) => {
+    const url = new URL(candidate)
+    return url.protocol === "https:" && url.host.length <= 60
+  })
+  return canonical ? reviewNavigationUrl(canonical, path) : null
+}

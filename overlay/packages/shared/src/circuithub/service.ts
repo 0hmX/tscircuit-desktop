@@ -6,7 +6,13 @@ import type {
   CircuithubRequest,
   CircuithubResponse,
 } from "@t3tools/contracts";
-import { createApi, checkoutUrl, isBoardMeasured, parseExportClassification } from "./api.ts";
+import {
+  createApi,
+  checkoutUrl,
+  isBoardMeasured,
+  parseExportClassification,
+  isProjectNameConflict,
+} from "./api.ts";
 import { startLogin } from "./login.ts";
 import { createOAuthAccount } from "./oauth.ts";
 
@@ -44,6 +50,9 @@ export function validateProject(input: Extract<CircuithubRequest, { action: "cre
       "Enter the board's export classification, or use an existing CircuitHub project.",
     );
   if (input.projectId === null) parseExportClassification(input.exportClassification);
+  const title = (input.projectTitle ?? input.projectName).trim();
+  if (input.projectId === null && (!title || title.length > 100 || /\p{Cc}/u.test(title)))
+    throw new Error("Enter a CircuitHub project name between 1 and 100 characters.");
   const names = new Set<string>();
   let bytes = 0;
   for (const file of input.files) {
@@ -112,12 +121,12 @@ export function createCircuithubService(options: Options) {
     await oauth.disconnect();
     authError = null;
   };
-  async function beginLogin() {
+  async function beginLogin(callbackUri?: string) {
     if (login || account().connected) return;
     if (active) throw new Error("Cancel the running quote before changing accounts.");
     authError = null;
     const attempt = ++generation;
-    const session = await (options.login ?? startLogin)(options.fetch);
+    const session = await (options.login ?? startLogin)(options.fetch, callbackUri);
     if (attempt !== generation) {
       session.close();
       return;
@@ -221,7 +230,7 @@ export function createCircuithubService(options: Options) {
           request.projectId !== null
             ? await api.revision(request.projectId, refs)
             : await api.create({
-                name: request.projectName,
+                name: (request.projectTitle ?? request.projectName).trim(),
                 workspace: request.workspace,
                 exportClassification: request.exportClassification,
                 files: refs,
@@ -310,6 +319,7 @@ export function createCircuithubService(options: Options) {
       request:
         | CircuithubRequest
         | { readonly action: "complete_login"; readonly callbackUrl: string },
+      callbackUri?: string,
     ): Promise<CircuithubResponse> {
       try {
         await load();
@@ -334,7 +344,7 @@ export function createCircuithubService(options: Options) {
             break;
           }
           case "login":
-            await beginLogin();
+            await beginLogin(callbackUri);
             break;
           case "logout":
             await logout();
@@ -359,6 +369,7 @@ export function createCircuithubService(options: Options) {
       } catch (error) {
         return {
           ok: false,
+          ...(isProjectNameConflict(error) ? { errorCode: "project_name_conflict" as const } : {}),
           account: account(),
           quote: null,
           error:
