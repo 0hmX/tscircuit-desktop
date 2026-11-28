@@ -1,3 +1,5 @@
+import { kiCadExtension } from "@t3tools/shared/kicad";
+import { useKiCadPreview } from "./useKiCadPreview";
 import { isCircuitJsonPath } from "./circuitSurface";
 import type { EnvironmentId, ScopedThreadRef } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
@@ -236,7 +238,7 @@ export function useBuiltCircuit(input: {
   return found.files === null ? { status: "none" } : { status: "current", files: found.files };
 }
 
-export default function CircuitPanel(props: {
+interface CircuitPanelProps {
   readonly environmentId: EnvironmentId;
   readonly cwd: string | undefined;
   /** The file the user opened, or null to render the project's entry file. */
@@ -248,15 +250,33 @@ export default function CircuitPanel(props: {
   /** The thread whose panel this tab is in, where its Order button opens the Order tab. */
   readonly threadRef: ScopedThreadRef;
   readonly split?: boolean;
-}) {
-  const { environmentId, cwd, relativePath, visible, workspaceMutationId } = props;
-  const [panelState, dispatch] = useReducer(
-    circuitPanelReducer,
-    preferredViewFrom(getLocalStorageItem(PREFERRED_VIEW_STORAGE_KEY, Schema.String)),
-    initialCircuitPanelState,
+}
+
+export default function CircuitPanel(props: CircuitPanelProps) {
+  return props.relativePath !== null && kiCadExtension(props.relativePath) ? (
+    <KiCadPanel {...props} relativePath={props.relativePath} />
+  ) : (
+    <ProjectCircuitPanel {...props} />
   );
+}
+
+function KiCadPanel(props: CircuitPanelProps & { relativePath: string }) {
+  const preview = useKiCadPreview(props);
+  return (
+    <CircuitPanes
+      {...props}
+      entryFile={props.relativePath}
+      project={preview?.project ?? null}
+      viewerFiles={preview?.viewerFiles ?? null}
+      failed={false}
+      kiCadError={preview?.error ?? null}
+    />
+  );
+}
+
+function ProjectCircuitPanel(props: CircuitPanelProps) {
+  const { environmentId, cwd, relativePath, visible, workspaceMutationId } = props;
   const [projectState, setProjectState] = useState<ProjectState>({ status: "loading" });
-  const reporting = useAutorouterReportRequest((request) => request.requested) && visible;
 
   const project = projectState.status === "ready" ? projectState.project : null;
   const pollForEdits = project === null || Object.keys(project.fsMap).length <= MAX_FILES_TO_POLL;
@@ -330,6 +350,34 @@ export default function CircuitPanel(props: {
         : { fsMap: project.fsMap, mainComponentPath: entryFile };
 
   return (
+    <CircuitPanes
+      {...props}
+      entryFile={entryFile}
+      project={project}
+      viewerFiles={viewerFiles}
+      failed={projectState.status === "failed"}
+    />
+  );
+}
+
+function CircuitPanes(
+  props: CircuitPanelProps & {
+    readonly entryFile: string | null;
+    readonly project: LoadedProject | null;
+    readonly viewerFiles: ViewerFiles | null;
+    readonly failed: boolean;
+    readonly kiCadError?: string | null;
+  },
+) {
+  const { project, entryFile, viewerFiles, cwd, visible } = props;
+  const native = props.kiCadError !== undefined;
+  const reporting = useAutorouterReportRequest((request) => request.requested) && visible;
+  const [panelState, dispatch] = useReducer(
+    circuitPanelReducer,
+    preferredViewFrom(getLocalStorageItem(PREFERRED_VIEW_STORAGE_KEY, Schema.String)),
+    initialCircuitPanelState,
+  );
+  return (
     <div
       className="flex min-h-0 min-w-0 flex-1 flex-col divide-y divide-border/60 bg-background"
       data-circuit-panel
@@ -339,15 +387,16 @@ export default function CircuitPanel(props: {
         entryFile={entryFile}
         // Only the primary frame runs sources for a report; the comparison stays on its build.
         viewerFiles={
-          reporting && viewerFiles !== null && project !== null && entryFile !== null
+          !native && reporting && viewerFiles !== null && project !== null && entryFile !== null
             ? { fsMap: project.fsMap, mainComponentPath: entryFile }
             : viewerFiles
         }
         reportOwner
-        showOrder
+        showOrder={!native}
         reporting={reporting}
         cwd={cwd}
-        failed={projectState.status === "failed"}
+        failed={props.failed}
+        kiCadError={props.kiCadError}
         composerDraftTarget={props.composerDraftTarget}
         threadRef={props.threadRef}
         panelState={panelState}
@@ -364,7 +413,8 @@ export default function CircuitPanel(props: {
           showOrder={false}
           reporting={false}
           cwd={cwd}
-          failed={projectState.status === "failed"}
+          failed={props.failed}
+          kiCadError={props.kiCadError}
           composerDraftTarget={props.composerDraftTarget}
           threadRef={props.threadRef}
           initialView={secondCircuitView(viewStateForFile(panelState, entryFile))}
@@ -377,6 +427,7 @@ export default function CircuitPanel(props: {
 }
 
 interface CircuitPaneProps {
+  readonly kiCadError?: string | null | undefined;
   readonly threadRef: ScopedThreadRef;
   readonly project: LoadedProject | null;
   readonly entryFile: string | null;
@@ -417,6 +468,8 @@ function CircuitPane(props: CircuitPaneProps) {
   const view = viewStateForFile(panelState, entryFile);
   const notice = !cwd ? (
     <Notice title="No project folder" description="Open a project to see its circuit here." />
+  ) : props.kiCadError && (view.screen !== "source" || project === null) ? (
+    <Notice title="Couldn’t preview this KiCad file" description={props.kiCadError} />
   ) : props.failed ? (
     <Notice
       title="Couldn't read the project"
@@ -466,7 +519,13 @@ function CircuitPane(props: CircuitPaneProps) {
       aria-label={props.label}
     >
       <CircuitViewTabs
-        tabs={entryFile === null ? [] : viewTabs(view)}
+        tabs={
+          entryFile === null
+            ? []
+            : viewTabs(view).filter(
+                ({ id }) => props.kiCadError === undefined || id === "source" || unmuted.has(id),
+              )
+        }
         screen={view.screen}
         unmuted={unmuted}
         errorCount={countErrors(view.counts) + (view.executionError === null ? 0 : 1)}
@@ -515,27 +574,33 @@ function CircuitPane(props: CircuitPaneProps) {
           cwd={cwd}
           file={entryFile}
           build={
-            !cwd
-              ? { state: "unavailable", reason: "Open a project to report its circuit's routing." }
-              : props.failed
+            props.kiCadError !== undefined
+              ? { state: "unavailable", reason: "KiCad previews contain the saved routing." }
+              : !cwd
                 ? {
                     state: "unavailable",
-                    reason: "The project's files could not be read, so its circuit was not built.",
+                    reason: "Open a project to report its circuit's routing.",
                   }
-                : project !== null && entryFile === null
-                  ? { state: "unavailable", reason: "This project has no circuit to build yet." }
-                  : viewerFailed
-                    ? {
-                        state: "unavailable",
-                        reason:
-                          "The circuit viewer didn't start, so the circuit was not built. Close this and choose Try again.",
-                      }
-                    : {
-                        state:
-                          view.running || (phases === null && view.executionError === null)
-                            ? "building"
-                            : "built",
-                      }
+                : props.failed
+                  ? {
+                      state: "unavailable",
+                      reason:
+                        "The project's files could not be read, so its circuit was not built.",
+                    }
+                  : project !== null && entryFile === null
+                    ? { state: "unavailable", reason: "This project has no circuit to build yet." }
+                    : viewerFailed
+                      ? {
+                          state: "unavailable",
+                          reason:
+                            "The circuit viewer didn't start, so the circuit was not built. Close this and choose Try again.",
+                        }
+                      : {
+                          state:
+                            view.running || (phases === null && view.executionError === null)
+                              ? "building"
+                              : "built",
+                        }
           }
           phases={phases ?? []}
           onRebuild={() => setRebuilds((count) => count + 1)}
