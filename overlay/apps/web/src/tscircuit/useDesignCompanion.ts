@@ -1,3 +1,4 @@
+import { altiumExtension } from "@t3tools/shared/altium";
 import type { EnvironmentId, ProjectEntry, ScopedThreadRef } from "@t3tools/contracts";
 import { useEffect, useEffectEvent, useState } from "react";
 
@@ -6,14 +7,14 @@ import { useRightPanelStore } from "~/rightPanelStore";
 
 type Layout = "pcb" | "schematic";
 
-export interface KiCadCompanion {
+export interface DesignCompanion {
   readonly screen: Layout;
   readonly path: string | null;
   readonly open: () => void;
 }
 
 /** Match the actual filename in this directory, including its case on disk. */
-function findKiCadCompanion(
+function findDesignCompanion(
   entries: readonly Pick<ProjectEntry, "path" | "kind">[],
   path: string,
   screen: Layout,
@@ -21,7 +22,13 @@ function findKiCadCompanion(
   returnBoard: string | null,
 ): string | null {
   const prefix = path.slice(0, path.lastIndexOf("/") + 1);
-  const extension = screen === "pcb" ? ".kicad_pcb" : ".kicad_sch";
+  const extension = altiumExtension(path)
+    ? screen === "pcb"
+      ? ".pcbdoc"
+      : ".schdoc"
+    : screen === "pcb"
+      ? ".kicad_pcb"
+      : ".kicad_sch";
   const sameStem = path.slice(0, path.lastIndexOf(".")) + extension;
   const files = entries.filter((entry) => entry.kind === "file").map((entry) => entry.path);
   // Only a root sheet named by the board can override a missing same-name schematic.
@@ -35,7 +42,7 @@ function findKiCadCompanion(
   return null;
 }
 
-export interface KiCadCompanionInput {
+export interface DesignCompanionInput {
   readonly relativePath: string;
   readonly screen: Layout;
   readonly rootSchematic: string | null;
@@ -46,7 +53,7 @@ export interface KiCadCompanionInput {
   readonly workspaceMutationId: string | null;
 }
 
-export function useKiCadCompanion(input: KiCadCompanionInput): KiCadCompanion {
+export function useDesignCompanion(input: DesignCompanionInput): DesignCompanion {
   const { relativePath, screen, environmentId, cwd, workspaceMutationId, visible } = input;
   const directory = relativePath.slice(0, Math.max(0, relativePath.lastIndexOf("/")));
   const listing = useProjectEntriesQuery(environmentId, cwd, directory, workspaceMutationId);
@@ -63,7 +70,7 @@ export function useKiCadCompanion(input: KiCadCompanionInput): KiCadCompanion {
     };
   }, [visible]);
   const [lastPair, setLastPair] = useState<{ pcb: string; schematic: string } | null>(null);
-  const path = findKiCadCompanion(
+  const path = findDesignCompanion(
     listing.data?.entries ?? [],
     relativePath,
     screen,
@@ -75,7 +82,7 @@ export function useKiCadCompanion(input: KiCadCompanionInput): KiCadCompanion {
     screen,
     open: () => {
       if (!path) return;
-      if (screen === "schematic" && relativePath.toLowerCase().endsWith(".kicad_pcb")) {
+      if (screen === "schematic" && /\.(?:kicad_pcb|pcbdoc)$/i.test(relativePath)) {
         setLastPair({ pcb: relativePath, schematic: path });
       }
       useRightPanelStore.getState().openFile(input.threadRef, path);
