@@ -6,6 +6,7 @@ import type { KiCadResult } from "./kiCad.worker";
 import { type LoadedProject, type ProjectFsMap, readWorkspacePreviewFile } from "./projectFsMap";
 
 interface Preview {
+  readonly rootSchematic: string | null;
   readonly project: LoadedProject | null;
   readonly viewerFiles: { fsMap: ProjectFsMap; mainComponentPath: string } | null;
   readonly error: string | null;
@@ -41,6 +42,7 @@ export function useKiCadPreview(input: {
       project: LoadedProject | null,
       output: Preview["viewerFiles"],
       error: string | null,
+      rootSchematic: string | null = null,
     ) => {
       if (!abort.signal.aborted)
         setResult({
@@ -51,6 +53,7 @@ export function useKiCadPreview(input: {
           project,
           viewerFiles: output,
           error,
+          rootSchematic,
         });
     };
     const load = async () => {
@@ -92,6 +95,7 @@ export function useKiCadPreview(input: {
               project,
               { fsMap: { [mainComponentPath]: reply.json }, mainComponentPath },
               null,
+              reply.rootSchematic,
             );
           }
         };

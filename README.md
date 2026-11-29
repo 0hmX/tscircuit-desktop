@@ -56,6 +56,8 @@ Choose **File → Open KiCad File…**, or search for **Open KiCad File** in the
 
 The file's folder opens as a local workspace. With the KiCad preview selected, ask in chat for an edit such as “Move the R1 footprint 2 mm to the right.” The agent receives the native filename and saves the edit in KiCad format. The viewer converts the saved file to Circuit JSON in memory. **Source** shows the original KiCad text.
 
+When a board has a companion schematic in its folder, choose **Schematic** to open that file. Desktop looks for a matching filename, then for the root schematic recorded in the board. Choose **PCB** to return to the board. **Source** and chat follow the file you are viewing.
+
 ### Install it on a Mac
 
 Download the newest `.dmg` from [Releases](https://github.com/tscircuit/tscircuit-desktop/releases), open it, and drag tscircuit desktop to Applications. Builds are for Apple Silicon.

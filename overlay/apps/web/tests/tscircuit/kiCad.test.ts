@@ -32,7 +32,7 @@ describe("native KiCad previews", () => {
         relativePath: path,
       });
       expect(openTsxInCircuitTab(panel, path, 3)).toBeNull();
-      const json = JSON.parse(convertKiCad({ path, files: { [path]: source } }));
+      const json = JSON.parse(convertKiCad({ path, files: { [path]: source } }).json);
       expect(json).toContainEqual(expect.objectContaining({ type: expected }));
     },
   );
@@ -45,7 +45,8 @@ describe("native KiCad previews", () => {
       "nested/Rev 01.kicad_sch": schematic,
     };
     const read = vi.fn(async (name: string) => files[name] ?? null);
-    const rendered = async () => convertKiCad({ path, files: await readKiCadFiles(path, read) });
+    const rendered = async () =>
+      convertKiCad({ path, files: await readKiCadFiles(path, read) }).json;
     const first = await rendered();
     expect(first).toContain("Rev A");
     expect(first).toContain("schematic_text");

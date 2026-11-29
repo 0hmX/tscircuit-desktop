@@ -1,10 +1,10 @@
 import { convertKiCad, type KiCadInput } from "./convertKiCad";
 
-export type KiCadResult = { json: string } | { error: string };
+export type KiCadResult = ReturnType<typeof convertKiCad> | { error: string };
 self.onmessage = (event: MessageEvent<KiCadInput>) => {
   let result: KiCadResult;
   try {
-    result = { json: convertKiCad(event.data) };
+    result = convertKiCad(event.data);
   } catch (error) {
     result = { error: error instanceof Error ? error.message : String(error) };
   }

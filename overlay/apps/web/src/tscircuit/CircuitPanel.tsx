@@ -1,5 +1,10 @@
 import { kiCadExtension } from "@t3tools/shared/kicad";
 import { useKiCadPreview } from "./useKiCadPreview";
+import {
+  type KiCadCompanion,
+  type KiCadCompanionInput,
+  useKiCadCompanion,
+} from "./useKiCadCompanion";
 import { isCircuitJsonPath } from "./circuitSurface";
 import type { EnvironmentId, ScopedThreadRef } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
@@ -8,6 +13,7 @@ import {
   type Dispatch,
   type RefObject,
   useEffect,
+  useEffectEvent,
   useLayoutEffect,
   useReducer,
   useRef,
@@ -262,16 +268,32 @@ export default function CircuitPanel(props: CircuitPanelProps) {
 
 function KiCadPanel(props: CircuitPanelProps & { relativePath: string }) {
   const preview = useKiCadPreview(props);
-  return (
-    <CircuitPanes
-      {...props}
-      entryFile={props.relativePath}
-      project={preview?.project ?? null}
-      viewerFiles={preview?.viewerFiles ?? null}
-      failed={false}
-      kiCadError={preview?.error ?? null}
-    />
-  );
+  const panes = {
+    ...props,
+    entryFile: props.relativePath,
+    project: preview?.project ?? null,
+    viewerFiles: preview?.viewerFiles ?? null,
+    failed: false,
+    kiCadError: preview?.error ?? null,
+  };
+  const ext = kiCadExtension(props.relativePath);
+  if (props.cwd && (ext === "kicad_pcb" || ext === "kicad_sch" || ext === "kicad_pro")) {
+    return (
+      <LinkedKiCadPanes
+        {...panes}
+        key={props.threadRef.threadId}
+        cwd={props.cwd}
+        screen={ext === "kicad_sch" ? "pcb" : "schematic"}
+        rootSchematic={preview?.rootSchematic ?? null}
+      />
+    );
+  }
+  return <CircuitPanes {...panes} />;
+}
+
+function LinkedKiCadPanes(props: CircuitPanesProps & KiCadCompanionInput) {
+  const companion = useKiCadCompanion(props);
+  return <CircuitPanes {...props} companion={companion} />;
 }
 
 function ProjectCircuitPanel(props: CircuitPanelProps) {
@@ -360,15 +382,16 @@ function ProjectCircuitPanel(props: CircuitPanelProps) {
   );
 }
 
-function CircuitPanes(
-  props: CircuitPanelProps & {
-    readonly entryFile: string | null;
-    readonly project: LoadedProject | null;
-    readonly viewerFiles: ViewerFiles | null;
-    readonly failed: boolean;
-    readonly kiCadError?: string | null;
-  },
-) {
+interface CircuitPanesProps extends CircuitPanelProps {
+  readonly entryFile: string | null;
+  readonly project: LoadedProject | null;
+  readonly viewerFiles: ViewerFiles | null;
+  readonly failed: boolean;
+  readonly kiCadError?: string | null;
+  readonly companion?: KiCadCompanion;
+}
+
+function CircuitPanes(props: CircuitPanesProps) {
   const { project, entryFile, viewerFiles, cwd, visible } = props;
   const native = props.kiCadError !== undefined;
   const reporting = useAutorouterReportRequest((request) => request.requested) && visible;
@@ -377,6 +400,12 @@ function CircuitPanes(
     preferredViewFrom(getLocalStorageItem(PREFERRED_VIEW_STORAGE_KEY, Schema.String)),
     initialCircuitPanelState,
   );
+  const openCompanion = () => {
+    const link = props.companion;
+    if (!link?.path) return;
+    dispatch({ type: "user_picked", file: link.path, screen: link.screen });
+    link.open();
+  };
   return (
     <div
       className="flex min-h-0 min-w-0 flex-1 flex-col divide-y divide-border/60 bg-background"
@@ -397,6 +426,8 @@ function CircuitPanes(
         cwd={cwd}
         failed={props.failed}
         kiCadError={props.kiCadError}
+        companion={props.companion}
+        onOpenCompanion={openCompanion}
         composerDraftTarget={props.composerDraftTarget}
         threadRef={props.threadRef}
         panelState={panelState}
@@ -415,6 +446,8 @@ function CircuitPanes(
           cwd={cwd}
           failed={props.failed}
           kiCadError={props.kiCadError}
+          companion={props.companion}
+          onOpenCompanion={openCompanion}
           composerDraftTarget={props.composerDraftTarget}
           threadRef={props.threadRef}
           initialView={secondCircuitView(viewStateForFile(panelState, entryFile))}
@@ -427,6 +460,8 @@ function CircuitPanes(
 }
 
 interface CircuitPaneProps {
+  readonly companion: KiCadCompanion | undefined;
+  readonly onOpenCompanion: () => void;
   readonly kiCadError?: string | null | undefined;
   readonly threadRef: ScopedThreadRef;
   readonly project: LoadedProject | null;
@@ -465,7 +500,17 @@ function CircuitPane(props: CircuitPaneProps) {
   const frameRef = useRef<HTMLIFrameElement>(null);
   const [viewerAttempt, setViewerAttempt] = useState(0);
   const [helpFor, setHelpFor] = useState<StandingViewId | null>(null);
-  const view = viewStateForFile(panelState, entryFile);
+  const fileView = viewStateForFile(panelState, entryFile);
+  // A saved preference for the other layout must not switch native files on open.
+  const view: CircuitPanelState["view"] =
+    props.companion?.screen === fileView.screen &&
+    entryFile &&
+    kiCadExtension(entryFile) !== "kicad_pro"
+      ? {
+          ...fileView,
+          screen: fileView.screen === "pcb" ? "schematic" : "pcb",
+        }
+      : fileView;
   const notice = !cwd ? (
     <Notice title="No project folder" description="Open a project to see its circuit here." />
   ) : props.kiCadError && (view.screen !== "source" || project === null) ? (
@@ -490,12 +535,20 @@ function CircuitPane(props: CircuitPaneProps) {
   // Null until the viewer has started a run of this file's sources.
   const phases = filePhases !== null && filePhases.file === entryFile ? filePhases.phases : null;
   const source = entryFile === null ? null : (project?.fsMap[entryFile] ?? null);
-  const unmuted = unmutedViews(view);
+  const unmuted = new Set(unmutedViews(view));
+  if (props.companion) {
+    if (props.companion.path) unmuted.add(props.companion.screen);
+    else unmuted.delete(props.companion.screen);
+  }
   const help =
     helpFor === null || entryFile === null ? null : helpForView(helpFor, view, entryFile);
 
   const pickScreen = (screen: CircuitScreen) => {
     if (entryFile === null) return;
+    if (screen === props.companion?.screen) {
+      props.onOpenCompanion();
+      return;
+    }
     if (screen !== "source" && screen !== "errors" && !unmuted.has(screen)) {
       if (hasStandingTab(screen)) setHelpFor(screen);
       return;
@@ -527,6 +580,7 @@ function CircuitPane(props: CircuitPaneProps) {
               )
         }
         screen={view.screen}
+        companionScreen={props.companion?.path ? props.companion.screen : null}
         unmuted={unmuted}
         errorCount={countErrors(view.counts) + (view.executionError === null ? 0 : 1)}
         running={view.running}
@@ -539,6 +593,11 @@ function CircuitPane(props: CircuitPaneProps) {
           file={entryFile}
           files={viewerFiles}
           screen={view.screen}
+          onTabRequest={(file, tab) => {
+            if (file !== entryFile || tab !== props.companion?.screen) return false;
+            props.onOpenCompanion();
+            return true;
+          }}
           covered={notice !== null || view.screen === "source"}
           rebuilds={rebuilds}
           dispatch={dispatch}
@@ -634,6 +693,7 @@ function helpForView(
 function CircuitViewTabs(props: {
   readonly tabs: ReturnType<typeof viewTabs>;
   readonly screen: CircuitScreen;
+  readonly companionScreen: CircuitScreen | null;
   readonly unmuted: ReadonlySet<RenderedViewId>;
   readonly errorCount: number;
   readonly running: boolean;
@@ -677,7 +737,10 @@ function CircuitViewTabs(props: {
           groupWidth - measuredTabs.reduce((total, tab) => total + tab.width, 0);
         let remaining = width - trigger.getBoundingClientRect().width - rowGap - groupOverhead;
         const pinned = new Set<CircuitScreen>();
-        for (const id of ["analog_simulation", props.screen] as const) {
+        const priority = props.companionScreen
+          ? [props.screen, props.companionScreen]
+          : (["analog_simulation", props.screen] as const);
+        for (const id of priority) {
           if (pinned.has(id)) continue;
           const tab = measuredTabs.find((tab) => tab.id === id);
           if (tab && tab.width <= remaining) {
@@ -701,7 +764,7 @@ function CircuitViewTabs(props: {
 
     measure();
     return observeResize([row, ruler, group], measure);
-  }, [props.screen]);
+  }, [props.screen, props.companionScreen]);
 
   const isMuted = (id: CircuitScreen) =>
     id !== "source" && id !== "errors" && !props.unmuted.has(id);
@@ -721,6 +784,7 @@ function CircuitViewTabs(props: {
             onValueChange={(value) => {
               const next = value[0] as CircuitScreen | undefined;
               if (next !== undefined) props.onPick(next);
+              else if (props.screen === props.companionScreen) props.onPick(props.screen);
             }}
           >
             {visible.map(({ id, label }) => {
@@ -814,6 +878,7 @@ function CircuitViewer(props: {
   /** What the viewer draws for it. Null while that is not known yet. */
   readonly files: ViewerFiles | null;
   readonly screen: CircuitScreen;
+  readonly onTabRequest: (file: string, tab: string) => boolean;
   /** True while the panel shows a notice or the source over the frame. */
   readonly covered: boolean;
   /** Raised to run the same files again. */
@@ -830,6 +895,7 @@ function CircuitViewer(props: {
   const fsMap = props.files?.fsMap ?? null;
   const mainComponentPath = props.files?.mainComponentPath ?? null;
   const [state, setState] = useState<"loading" | "ready" | "failed">("loading");
+  const onTabRequest = useEffectEvent(props.onTabRequest);
   // What the viewer last received. Its events are about the file named here.
   const sentRef = useRef<
     ({ readonly file: string; readonly rebuilds: number } & ViewerFiles) | null
@@ -852,6 +918,7 @@ function CircuitViewer(props: {
       if (message.kind === "autorouter_phase_input") return;
       const sentFile = sentRef.current?.file;
       if (sentFile === undefined) return;
+      if (message.kind === "tab_requested" && onTabRequest(sentFile, message.tab)) return;
       if (message.kind === "autorouter_phases") {
         onPhases?.({ file: sentFile, phases: message.phases });
         return;
