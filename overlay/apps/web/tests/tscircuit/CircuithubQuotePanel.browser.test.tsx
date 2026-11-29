@@ -236,7 +236,7 @@ it("asks for a new project name, supports cancel and duplicate recovery, then re
                     id: 1,
                     quantity: 5,
                     currency: "USD",
-                    status: "complete",
+                    status: "ready",
                     orderable: true,
                     blockers: [],
                     offers: [
@@ -313,3 +313,109 @@ it("asks for a new project name, supports cancel and duplicate recovery, then re
     .element(page.getByRole("dialog", { name: "Name your CircuitHub project" }))
     .not.toBeInTheDocument();
 });
+
+it.each([
+  {
+    status: "ready",
+    orderable: false,
+    checkoutUrl: "https://app.circuithub.com/quote/1",
+    manualQuoteReasons: [],
+    expected: "Not orderable",
+  },
+  {
+    status: "ready",
+    orderable: true,
+    checkoutUrl: null,
+    manualQuoteReasons: [],
+    expected: "No review link",
+  },
+  {
+    status: "manual_quote_required",
+    orderable: false,
+    checkoutUrl: null,
+    manualQuoteReasons: [{ code: "board_capabilities", message: "Board requires manual pricing." }],
+    expected: "Board requires manual pricing.",
+  },
+  {
+    status: "manual_quote_required",
+    orderable: false,
+    checkoutUrl: null,
+    manualQuoteReasons: undefined,
+    expected: "Manual quote required",
+  },
+])(
+  "handles $status with orderable=$orderable and review link=$checkoutUrl",
+  async ({ status, orderable, checkoutUrl, manualQuoteReasons, expected }) => {
+    using _bridge = withDesktopBridge(undefined);
+    const manual = status === "manual_quote_required";
+    requestBrowser.mockImplementation(async (request) => ({
+      ok: true,
+      account: { ...account, connected: true, scope: "read design issues" },
+      workspaces:
+        request.action === "workspaces" ? [{ slug: "seveibar", name: "Seve's team" }] : undefined,
+      error: null,
+      quote:
+        request.action === "create"
+          ? {
+              projectId: 12,
+              revisionId: 24,
+              camReady: true,
+              unresolvedParts: [],
+              quotes: [
+                {
+                  id: 1,
+                  quantity: 1,
+                  currency: "USD",
+                  status,
+                  orderable,
+                  manualQuoteReasons,
+                  blockers: orderable || manual ? [] : ["insufficient_stock"],
+                  offers: manual
+                    ? []
+                    : [
+                        {
+                          id: 1,
+                          service: "Standard",
+                          total: "125",
+                          unitPrice: "125",
+                          ships: "Dec 12",
+                          checkoutUrl,
+                        },
+                      ],
+                },
+              ],
+            }
+          : null,
+    }));
+    await using screen = await render(<CircuithubQuotePanel {...props} />, { router: false });
+    await screen.getByRole("textbox", { name: "Board quantities" }).fill("1");
+    await screen.getByRole("button", { name: "Get quote", exact: true }).click();
+    await page
+      .getByRole("textbox", { name: "CircuitHub project name" })
+      .fill("Vendor quote regression");
+    await page.getByRole("button", { name: "Create project and get quote" }).click();
+    await expect.element(screen.getByText(expected, { exact: true })).toBeVisible();
+    await expect
+      .element(screen.getByRole("link", { name: "Review in CircuitHub" }))
+      .not.toBeInTheDocument();
+    await expect.element(screen.getByText(/Preliminary prices:/)).not.toBeInTheDocument();
+    expect(requestBrowser).toHaveBeenCalledWith(
+      expect.objectContaining({ action: "create", quantities: [1] }),
+    );
+    if (manual) {
+      await expect
+        .element(
+          screen.getByText(
+            "Contact CircuitHub for manual review. Requesting this quote again will not resolve the review.",
+            { exact: true },
+          ),
+        )
+        .toBeVisible();
+      await expect
+        .element(screen.getByText(/Refresh after CircuitHub finishes processing/))
+        .not.toBeInTheDocument();
+    } else {
+      await expect.element(screen.getByText("Prices ready", { exact: true })).toBeVisible();
+    }
+  },
+);

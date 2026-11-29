@@ -69,6 +69,9 @@ export const CircuithubQuoteResult = Schema.Struct({
         }),
       ),
       blockers: Schema.Array(Schema.String),
+      manualQuoteReasons: Schema.optional(
+        Schema.Array(Schema.Struct({ code: Schema.String, message: Schema.String })),
+      ),
     }),
   ),
   unresolvedParts: Schema.Array(Schema.String),

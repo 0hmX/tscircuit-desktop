@@ -22,7 +22,7 @@ export function quotePrice(amount: string, currency: string): string {
 
 /** Keep unknown pricing states provisional until the API explicitly reports completion. */
 export function isCircuithubPriceReady(camReady: boolean, status: string): boolean {
-  return camReady && status === "complete";
+  return camReady && (status === "ready" || status === "complete");
 }
 
 /** Never reuse a saved slug that is not available to the current account. */

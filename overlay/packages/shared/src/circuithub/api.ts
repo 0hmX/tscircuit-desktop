@@ -20,6 +20,7 @@ export interface Quote {
     shipDate?: { earliest?: string; latest?: string };
   }[];
   blockers?: { code: string }[];
+  manualQuoteReasons?: { code: string; message: string }[];
 }
 export interface Board {
   hasCamReport?: boolean;

@@ -656,9 +656,11 @@ export function CircuithubQuotePanel(props: {
           </div>
         ) : null}
         {result &&
-        (!result.quote.camReady ||
+        ((result.quote.quotes.length === 0 && !result.quote.camReady) ||
           result.quote.quotes.some(
-            (quote) => !isCircuithubPriceReady(result.quote.camReady, quote.status),
+            (quote) =>
+              quote.status !== "manual_quote_required" &&
+              !isCircuithubPriceReady(result.quote.camReady, quote.status),
           )) ? (
           <p role="status" className="border-b bg-muted/30 px-5 py-3 text-xs text-muted-foreground">
             Preliminary prices: CircuitHub has not confirmed completed checks and pricing for all
@@ -709,8 +711,23 @@ export function CircuithubQuotePanel(props: {
                         {quote.quantity} boards
                       </th>
                       <td colSpan={6} className="px-4 py-4 text-xs text-muted-foreground">
-                        No offers available yet · {quote.status || "Pending"}. Refresh after
-                        CircuitHub finishes processing.
+                        {quote.status === "manual_quote_required" ? (
+                          <div className="space-y-2">
+                            <p className="font-medium text-foreground">Manual quote required</p>
+                            <p>
+                              Contact CircuitHub for manual review. Requesting this quote again will
+                              not resolve the review.
+                            </p>
+                            {(quote.manualQuoteReasons ?? []).map((reason) => (
+                              <p key={reason.code}>{reason.message || reason.code}</p>
+                            ))}
+                          </div>
+                        ) : (
+                          <>
+                            No offers available yet · {quote.status || "Pending"}. Refresh after
+                            CircuitHub finishes processing.
+                          </>
+                        )}
                       </td>
                     </tr>
                   ) : (

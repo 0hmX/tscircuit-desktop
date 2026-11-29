@@ -38,6 +38,7 @@ function setup(
     initialToken?: string | null;
     importFailed?: boolean;
     provisional?: boolean;
+    manual?: boolean;
     duplicateName?: boolean;
   } = {},
 ) {
@@ -98,16 +99,22 @@ function setup(
       return json({
         id: body.quantity,
         quantity: body.quantity,
-        status: "complete",
-        orderable: true,
-        offers: [
-          {
-            id: 7,
-            service: "Grid Proto",
-            checkoutUrl: "https://app.circuithub.com/checkout/7",
-            price: { manufacturingTotal: "125.50", manufacturingUnitPrice: "25.10" },
-          },
-        ],
+        status: options.manual ? "manual_quote_required" : "ready",
+        state: "current",
+        orderable: !options.manual,
+        manualQuoteReasons: options.manual
+          ? [{ code: "board_capabilities", message: "Board requires manual pricing." }]
+          : [],
+        offers: options.manual
+          ? []
+          : [
+              {
+                id: 7,
+                service: "Grid Proto",
+                checkoutUrl: "https://app.circuithub.com/checkout/7",
+                price: { manufacturingTotal: "125.50", manufacturingUnitPrice: "25.10" },
+              },
+            ],
       });
     }
     throw new Error(`Unexpected URL: ${value}`);
@@ -128,6 +135,22 @@ function setup(
 }
 
 describe("CircuitHub integration", () => {
+  it("preserves manual quote status and vendor reasons without manufacturing offers", async () => {
+    const { service } = setup({ manual: true });
+    const result = await service.request({ ...input(), quantities: [1] });
+    expect(result.ok).toBe(true);
+    expect(result.quote?.quotes).toMatchObject([
+      {
+        status: "manual_quote_required",
+        orderable: false,
+        offers: [],
+        manualQuoteReasons: [
+          { code: "board_capabilities", message: "Board requires manual pricing." },
+        ],
+      },
+    ]);
+  });
+
   it("quotes the complete project without leaking credentials to upload URLs or the renderer", async () => {
     const { service, calls } = setup();
     const result = await service.request(input());
@@ -139,6 +162,11 @@ describe("CircuitHub integration", () => {
       unresolvedParts: ["U1"],
     });
     expect(result.quote?.quotes.map((q) => q.quantity)).toEqual([1, 5]);
+    expect(result.quote?.quotes[0]).toMatchObject({
+      status: "ready",
+      orderable: true,
+      offers: [{ total: "125.50", checkoutUrl: "https://app.circuithub.com/checkout/7" }],
+    });
     expect(JSON.stringify(result)).not.toContain(TOKEN);
     const uploads = calls.filter((call) => call.url.startsWith("https://storage.example/"));
     expect(uploads).toHaveLength(3);

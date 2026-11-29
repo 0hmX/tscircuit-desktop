@@ -282,6 +282,7 @@ export function createCircuithubService(options: Options) {
             ships: offer.shipDate?.latest ?? offer.shipDate?.earliest ?? null,
           })),
           blockers: (result.blockers ?? []).map((blocker) => blocker.code),
+          manualQuoteReasons: result.manualQuoteReasons ?? [],
         });
       }
       const bom = await api.bom(projectId);

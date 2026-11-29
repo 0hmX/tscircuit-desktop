@@ -30,6 +30,9 @@ describe("CircuitHub price readiness", () => {
     { camReady: true, status: "", ready: false },
     { camReady: true, status: "unknown_future_status", ready: false },
     { camReady: true, status: "complete", ready: true },
+    { camReady: true, status: "ready", ready: true },
+    { camReady: false, status: "ready", ready: false },
+    { camReady: true, status: "manual_quote_required", ready: false },
   ])("CAM $camReady and quote $status gives ready=$ready", ({ camReady, status, ready }) => {
     expect(isCircuithubPriceReady(camReady, status)).toBe(ready);
   });
