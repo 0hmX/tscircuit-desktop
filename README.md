@@ -131,6 +131,7 @@ The **Bump T3 Code** workflow does this daily and opens a pull request when ever
 | A **Circuit** tab in the right panel that renders a tscircuit file with RunFrame | `overlay/apps/web/src/tscircuit/` |
 | RunFrame, its eval worker and manifold-3d are bundled into the app and served on a host of their own | `viewer.json`, `scripts/lib/viewer.ts`, `overlay/apps/web/public/tscircuit-viewer/`, `overlay/apps/desktop/src/tscircuit/`, one patch |
 | The Circuit tab's own row of views (Source, PCB, Schematic, 3D, System, BOM, and Drawings when there are any) in place of RunFrame's header; views with nothing to show are greyed out and explain how to fill them | `circuitViews.ts`, `CircuitPanel.tsx`, `CircuitViewHelpDialog.tsx` in that folder |
+| A **Canvas** view in the Circuit tab, where you arrange the PCB by hand: moves, rotations, flips, removals and notes are queued as instructions, **Apply with AI** puts them in your prompt for the agent to apply to the TSX, and each one is checked against the next render | `canvas/` in that folder, and a `circuit_json` request in `frame.html` |
 | Opening a `.tsx` file shows it in the Circuit tab | `circuitSurface.ts` in that folder, called from `patches/apps__web__src__rightPanelStore.ts.patch` |
 | Circuit appears in the panel's launcher and "+" menu, and can be reopened after closing | Four patches |
 

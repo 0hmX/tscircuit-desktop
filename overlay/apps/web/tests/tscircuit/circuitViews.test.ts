@@ -154,6 +154,7 @@ describe("the Drawings tab", () => {
     expect(tabIds(run([{ type: "circuit_rendered", counts: BOARD }]))).not.toContain("drawing");
     expect(tabIds(run([{ type: "circuit_rendered", counts: WITH_DRAWINGS }]))).toEqual([
       "source",
+      "canvas",
       "pcb",
       "schematic",
       "cad",

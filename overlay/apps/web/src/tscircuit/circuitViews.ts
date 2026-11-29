@@ -12,13 +12,14 @@ export type RenderedViewId =
   | "bom"
   | "drawing"
   | "analog_simulation";
-/** A view with a tab of its own. Source is the file's text, drawn by the app. */
-export type CircuitViewId = "source" | RenderedViewId;
+/** A view with a tab of its own. Source and Canvas are drawn by the app. */
+export type CircuitViewId = "source" | "canvas" | RenderedViewId;
 /** What can be on screen: a view, or the viewer's list of errors. */
 export type CircuitScreen = CircuitViewId | "errors";
 
 const CIRCUIT_VIEWS: ReadonlyArray<{ readonly id: CircuitViewId; readonly label: string }> = [
   { id: "source", label: "Source" },
+  { id: "canvas", label: "Canvas" },
   { id: "pcb", label: "PCB" },
   { id: "schematic", label: "Schematic" },
   { id: "cad", label: "3D" },

@@ -93,7 +93,8 @@ export function parseViewerMessage(data: unknown): ViewerMessage | null {
 }
 
 /** The viewer's own tab for a screen. Source is drawn by the app, over whatever tab is behind it. */
-const viewerTab = (screen: CircuitScreen): string | null => (screen === "source" ? null : screen);
+const viewerTab = (screen: CircuitScreen): string | null =>
+  screen === "source" ? null : screen === "canvas" ? "pcb" : screen;
 
 /** The props that put `screen` on the viewer. */
 export function viewerTabProps(screen: CircuitScreen): Record<string, unknown> {
