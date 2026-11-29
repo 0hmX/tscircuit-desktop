@@ -76,6 +76,7 @@ import {
 } from "./runframeMessages";
 import { viewerFrame } from "./viewerFrame";
 import { secondCircuitView } from "./circuitSplit";
+import { CanvasPane } from "./canvas/CanvasPane";
 
 /**
  * The app's own copy of RunFrame, a bare viewer that takes files over
@@ -549,7 +550,7 @@ function CircuitPane(props: CircuitPaneProps) {
       props.onOpenCompanion();
       return;
     }
-    if (screen !== "source" && screen !== "errors" && !unmuted.has(screen)) {
+    if (screen !== "source" && screen !== "canvas" && screen !== "errors" && !unmuted.has(screen)) {
       if (hasStandingTab(screen)) setHelpFor(screen);
       return;
     }
@@ -576,7 +577,11 @@ function CircuitPane(props: CircuitPaneProps) {
           entryFile === null
             ? []
             : viewTabs(view).filter(
-                ({ id }) => props.kiCadError === undefined || id === "source" || unmuted.has(id),
+                ({ id }) =>
+                  props.kiCadError === undefined ||
+                  id === "source" ||
+                  id === "canvas" ||
+                  unmuted.has(id),
               )
         }
         screen={view.screen}
@@ -598,7 +603,7 @@ function CircuitPane(props: CircuitPaneProps) {
             props.onOpenCompanion();
             return true;
           }}
-          covered={notice !== null || view.screen === "source"}
+          covered={notice !== null || view.screen === "source" || view.screen === "canvas"}
           rebuilds={rebuilds}
           dispatch={dispatch}
           onPhases={props.reportOwner ? setFilePhases : undefined}
@@ -615,6 +620,17 @@ function CircuitPane(props: CircuitPaneProps) {
           <div className="absolute inset-0 flex min-h-0 flex-col bg-background">
             <ReadOnlySourcePreview name={entryFile} text={source} />
           </div>
+        ) : view.screen === "canvas" && entryFile !== null ? (
+          <CanvasPane
+            file={entryFile}
+            files={viewerFiles}
+            completedRuns={view.completedRuns}
+            running={view.running}
+            executionError={view.executionError}
+            frameRef={frameRef}
+            targetOrigin={VIEWER_FRAME.targetOrigin}
+            onApply={(prompt) => addToPrompt(prompt)}
+          />
         ) : null}
       </div>
       {notice === null && project?.truncated ? (
@@ -767,7 +783,7 @@ function CircuitViewTabs(props: {
   }, [props.screen, props.companionScreen]);
 
   const isMuted = (id: CircuitScreen) =>
-    id !== "source" && id !== "errors" && !props.unmuted.has(id);
+    id !== "source" && id !== "canvas" && id !== "errors" && !props.unmuted.has(id);
 
   return (
     <div

@@ -12,7 +12,9 @@ export type OrderRequestKind =
   | "bom"
   | "pick_and_place"
   | "kicad_project"
-  | "jlcpcb_quote";
+  | "jlcpcb_quote"
+  /** The circuit itself, for the PCB canvas. */
+  | "circuit_json";
 
 export interface OrderRequest {
   readonly kind: OrderRequestKind;

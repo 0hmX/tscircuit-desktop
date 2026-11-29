@@ -359,6 +359,7 @@
             return { files };
           },
           // JLCPCB's smallest order, which is the package's default: 5 boards, 2 of them assembled.
+          circuit_json: async (circuitJson) => ({ circuit_json: circuitJson }),
           jlcpcb_quote: async (circuitJson) => {
             const { convertCircuitJsonToJlcpcbQuote } = await loadConverter(JLCPCB_QUOTE);
             const hasParts = circuitJson.some((element) => element.type === "pcb_component");
