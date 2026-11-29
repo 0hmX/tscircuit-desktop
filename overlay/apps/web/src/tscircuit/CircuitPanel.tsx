@@ -272,11 +272,23 @@ export default function CircuitPanel(props: CircuitPanelProps) {
 
 function NativeDesignPanel(props: CircuitPanelProps & { relativePath: string }) {
   const preview = useNativeDesignPreview(props);
+  const [openedProject, setOpenedProject] = useState<{
+    cwd: string | undefined;
+    environmentId: EnvironmentId;
+    path: string;
+  } | null>(null);
   if (preview?.documents) {
     return (
       <AltiumProjectFiles
         documents={preview.documents}
-        openFile={(path) => useRightPanelStore.getState().openFile(props.threadRef, path)}
+        openFile={(path) => {
+          setOpenedProject({
+            cwd: props.cwd,
+            environmentId: props.environmentId,
+            path: props.relativePath,
+          });
+          useRightPanelStore.getState().openFile(props.threadRef, path);
+        }}
       />
     );
   }
@@ -311,6 +323,11 @@ function NativeDesignPanel(props: CircuitPanelProps & { relativePath: string }) 
         cwd={props.cwd}
         screen={ext === "kicad_sch" || ext === "schdoc" ? "pcb" : "schematic"}
         rootSchematic={preview?.rootSchematic ?? null}
+        altiumProject={
+          openedProject?.cwd === props.cwd && openedProject?.environmentId === props.environmentId
+            ? openedProject.path
+            : null
+        }
       />
     );
   }

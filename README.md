@@ -60,7 +60,7 @@ When a board has a companion schematic in its folder, choose **Schematic** to op
 
 ### Open an Altium file
 
-Choose **File → Open Altium File…**, use the command palette, or open a file from the project’s Files panel. A `.PcbDoc` opens the board, a `.SchDoc` opens a schematic, and a `.PrjPcb` lists its boards and schematic sheets. Same-named boards and sheets in one folder link through the **PCB** and **Schematic** tabs.
+Choose **File → Open Altium File…**, use the command palette, or open a file from the project’s Files panel. A `.PcbDoc` opens the board, a `.SchDoc` opens a schematic, and a `.PrjPcb` lists its boards and schematic sheets. The **PCB** and **Schematic** tabs open the companion document. Desktop uses the project’s references to find sheets with different names or in subfolders. When several sheets match, the tab opens the project list. A same-named board and sheet also link without a project file.
 
 Desktop converts native ASCII and compound-binary documents to Circuit JSON for viewing. For ASCII files, **Source** shows the original text and chat edits the selected file. Binary documents are view-only. To edit one by prompting, save an ASCII copy in Altium Designer and open that copy.
 

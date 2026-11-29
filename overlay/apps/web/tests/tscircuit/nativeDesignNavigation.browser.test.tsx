@@ -124,9 +124,9 @@ it("opens the companion native document, retargets chat and source, and hides mi
 it("opens a project sheet, retargets the prompt and refreshes native Altium changes in a worker", async () => {
   const project = "Amp.PrjPcb";
   const sheet = "Sheets/Driver.ScHdOc";
-  const board = "Sheets/Driver.PcbDoc";
-  const projectText =
-    "[Design]\nVersion=1.0\n[Document1]\nDocumentPath=Sheets\\Driver.ScHdOc\n[Document2]\nDocumentPath=Sheets\\Driver.PcbDoc";
+  const board = "Layout/Rev A.PcbDoc";
+  let projectText =
+    "[Design]\nVersion=1.0\n[Document1]\nDocumentPath=Sheets\\Driver.ScHdOc\n[Document2]\nDocumentPath=Layout\\Rev A.PcbDoc";
   let label = "Supply A";
   readAltium.mockImplementation(
     async (_env, _cwd, path: string) =>
@@ -168,4 +168,10 @@ it("opens a project sheet, retargets the prompt and refreshes native Altium chan
     .toHaveAttribute("aria-pressed", "true");
   await screen.getByRole("button", { name: "Schematic", exact: true }).click();
   expect(withFocusedNativeDesignFile("inspect", thread)).toContain(JSON.stringify(sheet));
+
+  projectText += "\n[Document3]\nDocumentPath=Power.SchDoc";
+  await screen.rerender(<Workspace revision="another-sheet" />);
+  await screen.getByRole("button", { name: "PCB", exact: true }).click();
+  await screen.getByRole("button", { name: "Schematic", exact: true }).click();
+  await expect.element(screen.getByRole("button", { name: "Power.SchDoc" })).toBeVisible();
 });
